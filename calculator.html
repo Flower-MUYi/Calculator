@@ -173,22 +173,40 @@
 
         .raw-math { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.9em; }
 
+        .formula-field { display: contents; }
         .mobile-menu-trigger { display: none; }
-        #mobileMathMenu { border: 1px solid var(--rule); border-radius: 14px; padding: 0; }
-        #mobileMathMenu::backdrop { background: #0006; }
         @media (max-width: 560px) {
+            .formula-field { display: flex; align-items: center; background: #fff; border: 1.5px solid var(--rule); border-radius: 4px; }
+            .formula-field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(36, 71, 212, .16); }
+            .formula-field math-field#myMathInput { flex: 1; border: 0; box-shadow: none; }
             math-field#myMathInput::part(menu-toggle) { display: none; }
-            .mobile-menu-trigger { display: inline-block; min-height: 44px; margin-top: 6px; }
-            #mobileMathMenu { width: min(100% - 20px, 420px); max-height: 82dvh; }
+            .mobile-menu-trigger {
+                display: grid; place-items: center; flex: 0 0 44px; height: 44px; margin-inline-end: 4px;
+                border: 0; border-radius: 8px; background: transparent; color: var(--ink-soft);
+                font-size: 1.25rem; line-height: 1;
+            }
+            .mobile-menu-trigger:active { background: #e3e9fb; color: var(--accent-deep); }
+            #mobileMathMenu {
+                position: fixed; inset: auto; margin: 0; padding: 0; width: min(calc(100% - 20px), 320px);
+                border: 1px solid var(--rule); border-radius: 8px; background: var(--sheet); color: var(--ink);
+                box-shadow: 0 8px 28px rgba(24, 35, 58, .18);
+            }
+            #mobileMathMenu::backdrop { background: transparent; }
             #mobileMathMenu[open] { display: flex; flex-direction: column; overflow: hidden; }
-            .mobile-menu-header { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--rule); }
-            .mobile-menu-header strong { flex: 1; }
-            #mobileMathItems { overflow-y: auto; overscroll-behavior: contain; padding: 8px 12px; }
-            #mobileMathItems button { display: block; width: 100%; min-height: 44px; padding: 6px 8px; text-align: start; }
-            #mobileMathItems button .ML__insert-template { margin-inline-end: 8px; }
-            #mobileMathItems h3 { margin: 10px 0 4px; font-size: .95rem; }
-            #mobileMathItems .mobile-size-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
-            #mobileMathItems .mobile-size-grid button { padding-inline: 0; text-align: center; font-size: .85rem; }
+            .mobile-menu-header { display: flex; gap: 6px; align-items: center; padding: 0 8px; border-bottom: 1px solid var(--rule); }
+            .mobile-menu-header strong { flex: 1; padding-inline-start: 4px; font-size: .875rem; }
+            .mobile-menu-header button { min-width: 44px; }
+            #mobileMathItems { overflow-y: auto; overscroll-behavior: contain; padding: 4px; }
+            #mobileMathItems button {
+                display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px;
+                padding: 6px 10px; text-align: start; border: 0; border-radius: 4px; color: inherit; background: transparent;
+            }
+            #mobileMathItems button:active { color: var(--accent-deep); background: #e3e9fb; }
+            #mobileMathItems button[aria-haspopup]::after { content: '›'; margin-inline-start: auto; color: var(--ink-soft); font-size: 1.25rem; }
+            #mobileMathItems button .ML__insert-template { min-width: 36px; }
+            #mobileMathItems h3 { margin: 6px 8px 2px; font-size: .75rem; color: var(--ink-soft); }
+            #mobileMathItems .mobile-size-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; padding: 4px; }
+            #mobileMathItems .mobile-size-grid button { justify-content: center; padding-inline: 0; background: var(--paper); font-size: .85rem; }
             .page { padding: 18px 10px max(40px, env(safe-area-inset-bottom)); }
             .masthead { gap: 10px; margin-bottom: 16px; }
             .masthead h1 { font-size: 1.75rem; }
@@ -261,8 +279,8 @@
             <main class="workbook">
                 <section class="sheet entry" aria-labelledby="entryTitle">
                     <h2 id="entryTitle">输入公式</h2>
-                    <math-field id="myMathInput" aria-label="公式输入框"></math-field>
-                    <button class="btn-quiet mobile-menu-trigger" type="button" id="mobileMathOpen" aria-haspopup="dialog">公式菜单</button>
+                    <div class="formula-field"><math-field id="myMathInput" aria-label="公式输入框"></math-field>
+                    <button class="mobile-menu-trigger" type="button" id="mobileMathOpen" aria-label="公式菜单" aria-haspopup="dialog"><span aria-hidden="true">☰</span></button></div>
 
                     <div class="actions">
                         <button class="btn-run" id="calcBtn" type="button">开始计算</button>
@@ -493,6 +511,14 @@
             mobileSelection = mathInput.selection;
             mobileMenuPath.length = 0;
             renderMobileMenu();
+            const anchor = $('mobileMathOpen').getBoundingClientRect();
+            const below = document.documentElement.clientHeight - anchor.bottom;
+            const above = anchor.top;
+            const openBelow = below >= Math.min(above, 300);
+            mobileMenu.style.right = Math.max(10, document.documentElement.clientWidth - anchor.right) + 'px';
+            mobileMenu.style.top = openBelow ? (anchor.bottom + 4) + 'px' : 'auto';
+            mobileMenu.style.bottom = openBelow ? 'auto' : (document.documentElement.clientHeight - anchor.top + 4) + 'px';
+            mobileMenu.style.maxHeight = Math.max(0, (openBelow ? below : above) - 12) + 'px';
             mobileMenu.showModal();
         });
         mobileBack.addEventListener('click', () => {
