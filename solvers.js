@@ -3108,7 +3108,7 @@ function parseMatrixNode(node) {
         });
     });
     if (!data.length || data.some(r => r.length !== data[0].length || r.length === 0)) throw new Error('矩阵各行的列数不一致');
-    const delim = typeof n[2] === 'string' ? n[2] : '';
+    const delim = typeof n[2] === 'string' ? n[2] : n[2]?.str ?? '';
     return { data, det: delim.includes('|') };
 }
 
@@ -3236,8 +3236,14 @@ function evalMatrix(node, steps) {
             } else {
                 if (acc.v[0].length !== nx.v.length) throw new Error(`第一个矩阵的列数（${acc.v[0].length}）必须等于第二个矩阵的行数（${nx.v.length}），${dim(acc.v)} 与 ${dim(nx.v)} 不能相乘`);
                 const res = MC.matMul(acc.v, nx.v);
-                steps.push({ title: `矩阵乘法（${dim(acc.v)} 乘 ${dim(nx.v)} 得 ${dim(res)}）：$c_{ij}=\\sum_k a_{ik}b_{kj}$，即第 i 行与第 j 列对应相乘再求和`, latex: `${M(acc.v)}${M(nx.v)} = ${M(res)}` });
-                steps.push({ title: '以第 1 行第 1 列的元素为例演示计算', latex: MC.matEntryDetail(acc.v, nx.v, 0, 0) });
+                steps.push({ title: `左矩阵的列数等于右矩阵的行数，结果尺寸为 ${dim(res)}`, latex: 'c_{ij}=\\sum_k a_{ik}b_{kj}' });
+                res.forEach((row, i) => {
+                    steps.push({ title: `用左矩阵第 ${i + 1} 行依次乘右矩阵的各列`,
+                        latex: '\\begin{aligned}' + row.map((_, j) =>
+                            MC.matEntryDetail(acc.v, nx.v, i, j).replace(' = ', ' &= ')
+                        ).join('\\\\') + '\\end{aligned}' });
+                });
+                steps.push({ title: '按行排列所得元素，写出乘积矩阵', latex: `${M(acc.v)}${M(nx.v)} = ${M(res)}` });
                 acc = { k: 'm', v: res };
             }
         }
