@@ -3093,7 +3093,7 @@ export function containsMatrix(node) {
     return n.slice(1).some(containsMatrix);
 }
 
-function parseMatrixNode(node) {
+function parseMatrixNode(node, symbolic = false) {
     const n = MC.unwrap(node);
     const body = MC.unwrap(n[1]);
     if (!Array.isArray(body) || body[0] !== 'List') throw new Error('无法识别矩阵结构');
@@ -3102,7 +3102,11 @@ function parseMatrixNode(node) {
         if (!Array.isArray(row) || row[0] !== 'List') throw new Error('无法识别矩阵的行');
         return row.slice(1).map(e => {
             let v;
-            try { v = MC.compileAST(e, '__n')(0); } catch (err) { v = NaN; }
+            const cell = MC.unwrap(e);
+            const head = Array.isArray(cell) ? cell[0] : cell;
+            if (cell == null || ['Nothing', 'Placeholder'].includes(head)) return 0;
+            if (symbolic) return cell;
+            try { v = MC.compileAST(cell, '__n')(0); } catch (err) { v = NaN; }
             if (typeof v !== 'number' || !isFinite(v)) throw new Error('矩阵元素需为具体数值（暂不支持含字母的符号矩阵）');
             return v;
         });
@@ -3351,11 +3355,105 @@ function matrixOverview(A, steps) {
     return `\\begin{aligned} ${rows.join(' \\\\[8pt] ')} \\end{aligned}`;
 }
 
+function solveSymbolicMatrix(expr, ce) {
+    const steps = [];
+    const simplify = ast => ce.box(ast).simplify().json;
+    const latex = ast => ce.box(ast).toLatex();
+    const display = value => Array.isArray(value?.[0])
+        ? '\\begin{pmatrix}' + value.map(row => row.map(latex).join('&')).join('\\\\') + '\\end{pmatrix}'
+        : latex(value);
+    const isMatrix = value => Array.isArray(value?.[0]);
+    const det = A => {
+        if (!isMatrix(A) || A.length !== A[0].length) throw new Error('只有方阵才有行列式');
+        if (A.length > 6) throw new Error('含参数的行列式支持至六阶');
+        if (A.length === 1) return A[0][0];
+        return ['Add', ...A[0].map((v, j) => ['Multiply', (-1) ** j, v,
+            det(A.slice(1).map(row => row.filter((_, k) => k !== j)))])];
+    };
+    const findDet = A => {
+        const expansion = det(A);
+        const result = simplify(expansion);
+        steps.push({ title: '按第一行代数余子式展开，再合并同类项', latex: latex(expansion) + '=' + latex(result) });
+        return result;
+    };
+    function evaluate(node) {
+        const ast = MC.unwrap(node);
+        if (!Array.isArray(ast)) return ast;
+        const [op, ...args] = ast;
+        if (op === 'Matrix') {
+            const { data, det: determinant } = parseMatrixNode(ast, true);
+            return determinant ? findDet(data) : data;
+        }
+        if (!containsMatrix(ast)) return ast;
+        const values = args.map(evaluate);
+        const [A, B] = values;
+        if (op === 'Determinant' || (op === 'Abs' && isMatrix(A))) return findDet(A);
+        if (op === 'Transpose' || (op === 'Power' && B === 'T')) return MC.matT(A);
+        if (op === 'Trace' && isMatrix(A) && A.length === A[0].length) {
+            return simplify(['Add', ...A.map((row, i) => row[i])]);
+        }
+        if (op === 'Negate' && isMatrix(A)) return A.map(row => row.map(v => simplify(['Negate', v])));
+        if (['Add', 'Subtract', 'Multiply', 'Divide'].includes(op)) {
+            return values.reduce((left, right) => {
+                const lm = isMatrix(left), rm = isMatrix(right);
+                if (!lm && !rm) return simplify([op, left, right]);
+                if (op === 'Multiply' && lm && rm) {
+                    if (left[0].length !== right.length) throw new Error('左矩阵列数须等于右矩阵行数');
+                    const expressions = left.map(row => MC.matT(right).map(col =>
+                        ['Add', ...row.map((v, k) => ['Multiply', v, col[k]])]));
+                    const result = expressions.map(row => row.map(simplify));
+                    steps.push({ title: '左矩阵各行与右矩阵各列对应相乘再求和', latex: display(expressions) + '=' + display(result) });
+                    return result;
+                }
+                if ((op === 'Multiply' && lm !== rm) || (op === 'Divide' && lm && !rm)) {
+                    const matrix = lm ? left : right;
+                    const scalar = lm ? right : left;
+                    return matrix.map(row => row.map(v => simplify([op, v, scalar])));
+                }
+                if ((op === 'Add' || op === 'Subtract') && lm && rm &&
+                    left.length === right.length && left[0].length === right[0].length) {
+                    return left.map((row, i) => row.map((v, j) => simplify([op, v, right[i][j]])));
+                }
+                throw new Error('矩阵尺寸或运算类型不匹配');
+            });
+        }
+        throw new Error('暂不支持该含参数矩阵运算');
+    }
+    const top = MC.unwrap(expr);
+    if (top[0] !== 'Equal') {
+        return formatOutput({ resultLatex: display(evaluate(top)), steps, plotData: null });
+    }
+    const lhs = evaluate(top[1]), rhs = evaluate(top[2]);
+    let equations;
+    if (isMatrix(lhs) || isMatrix(rhs)) {
+        if (!isMatrix(lhs) || !isMatrix(rhs) || lhs.length !== rhs.length || lhs[0].length !== rhs[0].length) {
+            throw new Error('矩阵等式两边的尺寸必须相同');
+        }
+        equations = lhs.flatMap((row, i) => row.map((v, j) => simplify(['Subtract', v, rhs[i][j]])));
+        steps.push({ title: '对应位置的元素分别相等', latex: equations.map(e => latex(e) + '=0').join(',\\quad ') });
+    } else equations = [simplify(['Subtract', lhs, rhs])];
+    const remaining = equations.filter(e => e !== 0);
+    if (!remaining.length) return formatOutput({ resultLatex: '\\text{等式恒成立}', steps, plotData: null });
+    if (remaining.some(e => typeof e === 'number')) {
+        return formatOutput({ resultLatex: '\\text{无解}', steps, plotData: null });
+    }
+    const variables = new Set(remaining.flatMap(e => [...MC.freeSymbols(e)]));
+    const output = remaining.length === 1 && variables.size === 1
+        ? solveEquation({ lhs: remaining[0], rhs: 0, variable: [...variables][0] }, ce)
+        : solveEquationSystem({ equations: remaining.map(e => ['Equal', e, 0]) }, ce);
+    return { ...output, steps: [...steps, ...output.steps] };
+}
+
 export function solveMatrix({ expr }, ce) {
     const steps = [];
-    steps.push({ title: '确定矩阵表达式', latex: matExprLatex(expr) });
     try {
         const top = MC.unwrap(expr);
+        if (top[0] === 'Equal') return solveSymbolicMatrix(expr, ce);
+        try {
+            steps.push({ title: '确定矩阵表达式', latex: matExprLatex(expr) });
+        } catch {
+            return solveSymbolicMatrix(expr, ce);
+        }
         // 单个矩阵 → 性质总览
         if (Array.isArray(top) && top[0] === 'Matrix' && !parseMatrixNode(top).det) {
             const A = parseMatrixNode(top).data;
@@ -3363,7 +3461,13 @@ export function solveMatrix({ expr }, ce) {
             const result = matrixOverview(A, steps);
             return formatOutput({ resultLatex: result, steps, plotData: null });
         }
-        const out = evalMatrix(expr, steps);
+        let out;
+        try {
+            out = evalMatrix(expr, steps);
+        } catch (err) {
+            if (!err.message.includes('未知符号') && !err.message.includes('运算 Abs')) throw err;
+            return solveSymbolicMatrix(expr, ce);
+        }
         let resultLatex;
         if (out.k === 'm') resultLatex = MC.matLatex(out.v);
         else { const d = MC.describeNumber(out.v); resultLatex = withApprox(d.exact ? d.latex : `\\approx ${d.latex}`, out.v); }

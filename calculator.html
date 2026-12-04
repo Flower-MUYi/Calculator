@@ -183,6 +183,10 @@
             .step.reveal { animation: none; }
             * { transition: none !important; }
         }
+        menu.calculator-insert-submenu, ::part(ui-menu-container) {
+            max-height: min(65vh, 28rem);
+            overflow-y: auto;
+        }
     </style>
 </head>
 
@@ -287,16 +291,31 @@
         });
         mathInput.menuItems = mathInput.menuItems.flatMap(item => {
             if (item.id === 'insert-matrix') {
-                const orders = [1, 2, 3, 4, 5].map(n => ({
-                    ...insertItem(n + ' × ' + n, matrixTemplate(n, n, 'vmatrix', '#?')),
-                    tooltip: n + ' 阶行列式'
-                }));
-                return [item, { label: '插入行列式', visible: item.visible, submenu: orders }];
+                const cells = item.submenu.map(cell => {
+                    const { row, col } = cell.data;
+                    const order = Math.max(row, col);
+                    const insert = insertItem(order + ' × ' + order, matrixTemplate(order, order, 'vmatrix', '#?'));
+                    return {
+                        ...cell, id: 'insert-determinant-' + row + 'x' + col,
+                        tooltip: () => order + ' 阶行列式', onMenuSelect: insert.onMenuSelect,
+                        onCreate(decl, parent) {
+                            const state = cell.onCreate(decl, parent);
+                            const { set } = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(state), 'active');
+                            Object.defineProperty(state, 'active', { set(value) {
+                                this.row = this.col = order;
+                                try { set.call(this, value); }
+                                finally { this.row = row; this.col = col; }
+                            } });
+                            return state;
+                        }
+                    };
+                });
+                return [item, { ...item, id: 'insert-determinant', label: '插入行列式', submenu: cells }];
             }
             if (item.id !== 'insert') return [item];
             const submenu = item.submenu.flatMap(entry => entry.id === 'insert-sum'
                 ? [insertItem('极限', '\\lim_{x\\to #?}#0'), entry] : [entry]);
-            return [{ ...item, submenu: [
+            return [{ ...item, submenuClass: 'calculator-insert-submenu', submenu: [
                 insertItem('分数', '\\frac{#0}{#?}'), insertItem('平方根', '\\sqrt{#0}'),
                 insertItem('乘方', '{#0}^{#?}'), insertItem('阶乘', '{#0}!'),
                 insertItem('自然对数', '\\ln(#0)'), insertItem('最大公因数', '\\gcd(#0,#?)'),
