@@ -3111,7 +3111,10 @@ function parseMatrixNode(node, symbolic = false) {
             return v;
         });
     });
-    if (!data.length || data.some(r => r.length !== data[0].length || r.length === 0)) throw new Error('矩阵各行的列数不一致');
+    const cols = data.reduce((max, row) => Math.max(max, row.length), 0);
+    if (!cols) throw new Error('无法识别矩阵尺寸');
+    // MathLive 可能省略一行末尾的空单元格。
+    for (const row of data) while (row.length < cols) row.push(0);
     const delim = typeof n[2] === 'string' ? n[2] : n[2]?.str ?? '';
     return { data, det: delim.includes('|') };
 }
