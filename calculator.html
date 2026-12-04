@@ -173,7 +173,22 @@
 
         .raw-math { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.9em; }
 
+        .mobile-menu-trigger { display: none; }
+        #mobileMathMenu { border: 1px solid var(--rule); border-radius: 14px; padding: 0; }
+        #mobileMathMenu::backdrop { background: #0006; }
         @media (max-width: 560px) {
+            math-field#myMathInput::part(menu-toggle) { display: none; }
+            .mobile-menu-trigger { display: inline-block; min-height: 44px; margin-top: 6px; }
+            #mobileMathMenu { width: min(100% - 20px, 420px); max-height: 82dvh; }
+            #mobileMathMenu[open] { display: flex; flex-direction: column; overflow: hidden; }
+            .mobile-menu-header { display: flex; gap: 8px; align-items: center; padding: 8px 12px; border-bottom: 1px solid var(--rule); }
+            .mobile-menu-header strong { flex: 1; }
+            #mobileMathItems { overflow-y: auto; overscroll-behavior: contain; padding: 8px 12px; }
+            #mobileMathItems button { display: block; width: 100%; min-height: 44px; padding: 6px 8px; text-align: start; }
+            #mobileMathItems button .ML__insert-template { margin-inline-end: 8px; }
+            #mobileMathItems h3 { margin: 10px 0 4px; font-size: .95rem; }
+            #mobileMathItems .mobile-size-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; }
+            #mobileMathItems .mobile-size-grid button { padding-inline: 0; text-align: center; font-size: .85rem; }
             .page { padding: 18px 10px max(40px, env(safe-area-inset-bottom)); }
             .masthead { gap: 10px; margin-bottom: 16px; }
             .masthead h1 { font-size: 1.75rem; }
@@ -212,6 +227,14 @@
 </head>
 
 <body>
+    <dialog id="mobileMathMenu" aria-labelledby="mobileMathTitle">
+        <div class="mobile-menu-header">
+            <button class="btn-quiet" type="button" id="mobileMathBack" hidden>返回</button>
+            <strong id="mobileMathTitle">公式菜单</strong>
+            <button class="btn-quiet" type="button" id="mobileMathClose">关闭</button>
+        </div>
+        <div id="mobileMathItems"></div>
+    </dialog>
     <dialog id="matrixSizeDialog" aria-labelledby="matrixSizeTitle">
         <form>
             <h2 id="matrixSizeTitle">自定义尺寸</h2>
@@ -239,6 +262,7 @@
                 <section class="sheet entry" aria-labelledby="entryTitle">
                     <h2 id="entryTitle">输入公式</h2>
                     <math-field id="myMathInput" aria-label="公式输入框"></math-field>
+                    <button class="btn-quiet mobile-menu-trigger" type="button" id="mobileMathOpen" aria-haspopup="dialog">公式菜单</button>
 
                     <div class="actions">
                         <button class="btn-run" id="calcBtn" type="button">开始计算</button>
@@ -413,6 +437,70 @@
                 insertItem('矩形矩阵相乘', matrixTemplate(2, 3) + '\\times ' + matrixTemplate(3, 2, 'pmatrix', '#?'))
             ] }];
         });
+        const mobileMenu = $('mobileMathMenu');
+        const mobileItems = $('mobileMathItems');
+        const mobileBack = $('mobileMathBack');
+        const mobileMenuPath = [];
+        let mobileSelection;
+
+        function renderMobileMenu() {
+            const current = mobileMenuPath.at(-1);
+            $('mobileMathTitle').textContent = current?.title ?? '公式菜单';
+            mobileBack.hidden = !current;
+            mobileItems.replaceChildren();
+            const isSizeMenu = ['insert-matrix', 'insert-determinant'].includes(current?.item.id);
+            const grid = document.createElement('div');
+            grid.className = 'mobile-size-grid';
+            if (isSizeMenu) mobileItems.append(grid);
+            for (const item of current?.item.submenu ?? mathInput.menuItems) {
+                if (item.type === 'divider' || item.visible === false ||
+                    (typeof item.visible === 'function' && !item.visible())) continue;
+                const label = typeof item.label === 'function' ? item.label() : item.label;
+                if (!label) continue;
+                if (item.type === 'heading') {
+                    const heading = document.createElement('h3');
+                    heading.innerHTML = label;
+                    mobileItems.append(heading);
+                    continue;
+                }
+                const cell = isSizeMenu && item.data?.row;
+                if (cell && current.item.id === 'insert-determinant' && item.data.row !== item.data.col) continue;
+                const button = document.createElement('button');
+                button.type = 'button';
+                button.className = 'btn-quiet';
+                if (cell) button.textContent = item.data.row + '×' + item.data.col;
+                else button.innerHTML = label;
+                if (item.submenu) button.setAttribute('aria-haspopup', 'true');
+                button.disabled = item.enabled === false || (typeof item.enabled === 'function' && !item.enabled());
+                button.addEventListener('click', () => {
+                    if (item.submenu) {
+                        mobileMenuPath.push({ item, title: button.textContent.trim() });
+                        renderMobileMenu();
+                        return;
+                    }
+                    mobileMenu.close();
+                    mathInput.focus();
+                    mathInput.selection = mobileSelection;
+                    item.onMenuSelect?.({ target: mathInput, id: item.id, data: item.data,
+                        modifiers: { alt: false, shift: false, control: false, meta: false } });
+                });
+                (cell && current.item.id === 'insert-matrix' ? grid : mobileItems).append(button);
+            }
+            mobileItems.scrollTop = 0;
+        }
+
+        $('mobileMathOpen').addEventListener('click', () => {
+            mobileSelection = mathInput.selection;
+            mobileMenuPath.length = 0;
+            renderMobileMenu();
+            mobileMenu.showModal();
+        });
+        mobileBack.addEventListener('click', () => {
+            mobileMenuPath.pop();
+            renderMobileMenu();
+        });
+        $('mobileMathClose').addEventListener('click', () => mobileMenu.close());
+
         const typeBadge = $('typeBadge');
         const KIND_LABELS = { given: '题目', method: '方法', compute: '计算', check: '检验', warn: '注意', conclusion: '结论' };
         const copyBtn = $('copyBtn');
