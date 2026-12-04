@@ -183,14 +183,29 @@
             .step.reveal { animation: none; }
             * { transition: none !important; }
         }
-        menu.calculator-insert-submenu, ::part(ui-menu-container) {
-            max-height: min(65vh, 28rem);
-            overflow-y: auto;
-        }
+        #matrixSizeDialog { border: 1px solid var(--rule); border-radius: 12px; padding: 24px; max-width: calc(100vw - 32px); }
+        #matrixSizeDialog::backdrop { background: #0006; }
+        #matrixSizeDialog h2 { margin-top: 0; }
+        .matrix-size-fields { display: flex; flex-wrap: wrap; gap: 12px; }
+        .matrix-size-fields label { display: grid; gap: 4px; }
+        .matrix-size-fields input { width: 7em; font: inherit; padding: 6px; }
     </style>
 </head>
 
 <body>
+    <dialog id="matrixSizeDialog" aria-labelledby="matrixSizeTitle">
+        <form>
+            <h2 id="matrixSizeTitle">自定义尺寸</h2>
+            <div class="matrix-size-fields">
+                <label>行数 <input name="rows" type="number" min="1" max="10" step="1" required autofocus></label>
+                <label>列数 <input name="cols" type="number" min="1" max="10" step="1" required></label>
+            </div>
+            <div class="actions">
+                <button class="btn-run" type="submit">插入</button>
+                <button class="btn-quiet" type="button" id="cancelMatrixSize">取消</button>
+            </div>
+        </form>
+    </dialog>
     <div class="page">
         <header class="masthead">
             <div>
@@ -289,6 +304,51 @@
             label, visible: () => !mathInput.readOnly,
             onMenuSelect: () => mathInput.insert(latex, { selectionMode: 'item' })
         });
+        const sizeDialog = $('matrixSizeDialog');
+        const sizeForm = sizeDialog.querySelector('form');
+        const rowsInput = sizeForm.elements.namedItem('rows');
+        const colsInput = sizeForm.elements.namedItem('cols');
+        let square = false;
+        let matrixSelection;
+        for (const input of [rowsInput, colsInput]) {
+            input.addEventListener('input', () => {
+                if (square) (input === rowsInput ? colsInput : rowsInput).value = input.value;
+            });
+        }
+        $('cancelMatrixSize').addEventListener('click', () => sizeDialog.close());
+        sizeDialog.addEventListener('close', () => mathInput.focus());
+        sizeForm.addEventListener('submit', event => {
+            event.preventDefault();
+            const rows = rowsInput.valueAsNumber;
+            const cols = square ? rows : colsInput.valueAsNumber;
+            sizeDialog.close();
+            mathInput.focus();
+            mathInput.selection = matrixSelection;
+            mathInput.insert(matrixTemplate(rows, cols, square ? 'vmatrix' : 'pmatrix', '#?'),
+                { selectionMode: 'item' });
+        });
+        const customSizeItem = determinant => ({
+            label: '<span class="calculator-custom-size">自定义尺寸…</span>',
+            onMenuSelect() {
+                square = determinant;
+                matrixSelection = mathInput.selection;
+                rowsInput.value = colsInput.value = '2';
+                $('matrixSizeTitle').textContent = square ? '自定义行列式尺寸' : '自定义矩阵尺寸';
+                sizeDialog.showModal();
+                rowsInput.select();
+            }
+        });
+        // MathLive 在公式输入框的 Shadow DOM 内渲染原生菜单。
+        const menuStyle = document.createElement('style');
+        menuStyle.textContent = [
+            'menu.calculator-insert-submenu { max-height: min(65vh, 28rem); overflow-y: auto; }',
+            'menu.insert-matrix-submenu > [part="menu-item"] { flex: 0 0 var(--_menu-item-size); }',
+            'menu.insert-matrix-submenu > [part="menu-item"]:has(.calculator-custom-size) {',
+            '  flex-basis: 100%; width: 100%; height: auto; margin-top: 6px; padding: 5px 0;',
+            '  border-top: 1px solid var(--ui-menu-divider); font-size: var(--ui-font-size);',
+            '}'
+        ].join(' ');
+        (mathInput.shadowRoot ?? document.head).append(menuStyle);
         mathInput.menuItems = mathInput.menuItems.flatMap(item => {
             if (item.id === 'insert-matrix') {
                 const cells = item.submenu.map(cell => {
@@ -310,7 +370,11 @@
                         }
                     };
                 });
-                return [item, { ...item, id: 'insert-determinant', label: '插入行列式', submenu: cells }];
+                return [
+                    { ...item, submenu: [...item.submenu, customSizeItem(false)] },
+                    { ...item, id: 'insert-determinant', label: '插入行列式',
+                        submenu: [...cells, customSizeItem(true)] }
+                ];
             }
             if (item.id !== 'insert') return [item];
             const submenu = item.submenu.flatMap(entry => entry.id === 'insert-sum'
