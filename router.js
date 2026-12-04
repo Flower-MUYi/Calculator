@@ -108,6 +108,26 @@ export function routeCalculation(ast, rawCE) {
 
         const [operator, ...operands] = targetAst;
 
+        const integerOp = String(operator).toUpperCase();
+        if (!conditionExpr && ['GCD', 'LCM'].includes(integerOp) &&
+            operands.length === 2 && operands.every(Number.isSafeInteger)) {
+            const [a, b] = operands.map(n => BigInt(Math.abs(n)));
+            let x = a, y = b;
+            const steps = [{ title: '取绝对值，用辗转相除法求最大公因数', latex: '\\gcd(' + a + ',' + b + ')' }];
+            while (y !== 0n) {
+                const r = x % y;
+                steps.push({ title: '作带余除法，再对除数和余数求公因数', latex: x + '=' + y + '\\times ' + (x / y) + '+' + r });
+                x = y;
+                y = r;
+            }
+            steps.push({ title: '得到最大公因数', latex: '\\gcd(' + a + ',' + b + ')=' + x });
+            let result = x;
+            if (integerOp === 'LCM') {
+                result = x === 0n ? 0n : a / x * b;
+                steps.push({ title: a*b === 0n ? '有零因子，最小公倍数取零' : '两数之积除以最大公因数', latex: (a*b === 0n ? '' : '\\frac{' + a*b + '}{' + x + '}=') + result });
+            }
+            return { type: '整数运算', steps, resultLatex: String(result), plotData: null };
+        }
         switch (operator) {
             case 'D':
             case 'Derivative': {

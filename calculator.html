@@ -207,10 +207,10 @@
                         <span class="hint">或按 <kbd>Enter</kbd> 计算</span>
                     </div>
 
-                    <div class="examples">
-                        <span>没有思路？从这些例子开始</span>
+                    <details class="examples">
+                        <summary>查看例题</summary>
                         <div class="chips" id="chips"></div>
-                    </div>
+                    </details>
                 </section>
 
                 <section class="sheet" aria-labelledby="answerTitle" aria-live="polite">
@@ -263,6 +263,18 @@
         const stepsContainer = $('stepsContainer');
         const statusEl = $('engineStatus');
         const timingEl = $('timing');
+        MathfieldElement.locale = 'zh-CN';
+        const templates = [
+            ['分数', '\\frac{#0}{#?}'], ['平方根', '\\sqrt{#0}'], ['乘方', '{#0}^{#?}'],
+            ['阶乘', '{#0}!'], ['绝对值', '\\left|#0\\right|'], ['自然对数', '\\ln(#0)'],
+            ['最大公因数', '\\gcd(#0,#?)'], ['最小公倍数', '\\operatorname{lcm}(#0,#?)'],
+            ['导数', '\\frac{d}{dx}(#0)'], ['定积分', '\\int_{#?}^{#?}#0\\,dx'],
+            ['极限', '\\lim_{x\\to #?}#0'], ['求和', '\\sum_{n=#?}^{#?}#0'],
+            ['连乘', '\\prod_{n=#?}^{#?}#0'], ['二阶矩阵', '\\begin{pmatrix}#0&#?\\\\#?&#?\\end{pmatrix}']
+        ];
+        mathInput.menuItems = [{ label: '插入公式', submenu: templates.map(([label, latex]) => ({
+            label, onMenuSelect: () => { mathInput.focus(); mathInput.insert(latex); }
+        })) }, ...mathInput.menuItems];
         const typeBadge = $('typeBadge');
         const KIND_LABELS = { given: '题目', method: '方法', compute: '计算', check: '检验', warn: '注意', conclusion: '结论' };
         const copyBtn = $('copyBtn');
