@@ -203,7 +203,18 @@
             }
             #mobileMathItems button:active { color: var(--accent-deep); background: #e3e9fb; }
             #mobileMathItems button[aria-haspopup]::after { content: ''; margin-inline-start: auto; width: 7px; height: 7px; border: solid var(--ink-soft); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
-            #mobileMathItems button .ML__insert-template { min-width: 36px; }
+            #mobileMathItems .mobile-formula-row {
+                display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 56%); gap: 8px;
+                min-height: 54px; padding: 4px 8px; font-weight: 500;
+            }
+            .mobile-formula-preview {
+                display: grid; place-items: center; min-height: 39px; padding: 4px 6px;
+                border: 1px solid var(--rule); border-radius: 5px; background: var(--paper);
+                color: var(--accent-deep); font-size: .92rem;
+            }
+            .mobile-formula-preview .katex { max-width: 100%; }
+            .mobile-formula-preview[data-wide] { font-size: .68rem; }
+            #mobileMathItems .mobile-formula-row + .mobile-formula-row { margin-top: 2px; }
             #mobileMathItems h3 { margin: 6px 8px 2px; font-size: .75rem; color: var(--ink-soft); }
             #mobileMathItems .mobile-size-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; padding: 4px; }
             #mobileMathItems .mobile-size-grid button { justify-content: center; padding-inline: 0; background: var(--paper); font-size: .85rem; }
@@ -362,7 +373,7 @@
             return '\\begin{' + env + '}' + body + '\\end{' + env + '}';
         };
         const insertItem = (label, latex) => ({
-            label, visible: () => !mathInput.readOnly,
+            label, formulaPreview: latex, visible: () => !mathInput.readOnly,
             onMenuSelect: () => mathInput.insert(latex, { selectionMode: 'item' })
         });
         const sizeDialog = $('matrixSizeDialog');
@@ -487,7 +498,25 @@
                 button.type = 'button';
                 button.className = 'btn-quiet';
                 if (cell) button.textContent = item.data.row + '×' + item.data.col;
-                else button.innerHTML = label;
+                else if (current?.item.id === 'insert') {
+                    const nativeKey = item.id?.replace(/^insert-/, 'menu.insert.') + '-template';
+                    const strings = MathfieldElement.strings;
+                    const latex = item.formulaPreview ?? strings['zh-cn']?.[nativeKey] ?? strings.en?.[nativeKey];
+                    const labelMarkup = document.createElement('template');
+                    labelMarkup.innerHTML = label;
+                    const name = labelMarkup.content.querySelector('.ML__insert-label')?.textContent
+                        ?? labelMarkup.content.textContent;
+                    button.textContent = name;
+                    if (latex) {
+                        const preview = document.createElement('span');
+                        preview.className = 'mobile-formula-preview';
+                        preview.setAttribute('aria-hidden', 'true');
+                        if (latex.includes('pmatrix')) preview.dataset.wide = '';
+                        preview.innerHTML = katexHTML(latex.replace(/^\$|\$$/g, '').replaceAll('#0', '\\square').replaceAll('#?', '\\square'));
+                        button.classList.add('mobile-formula-row');
+                        button.append(preview);
+                    }
+                } else button.innerHTML = label;
                 if (item.submenu) button.setAttribute('aria-haspopup', 'true');
                 button.disabled = item.enabled === false || (typeof item.enabled === 'function' && !item.enabled());
                 button.addEventListener('click', () => {
