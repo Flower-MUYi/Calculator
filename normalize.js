@@ -25,17 +25,20 @@ const UNICODE_MAP = {
     '∪': '\\cup ', '∩': '\\cap ', 'Δ': '\\Delta ', '′': "'"
 };
 
-function roundLongDecimals(s) {
-    return s.replace(/(?<![\w.])(\d+\.\d{7,})(?!\d)/g, (m) => {
-        const r = Number(Number(m).toPrecision(7));
-        const out = r.toString();
-        return out.includes('e') ? Number(m).toFixed(6).replace(/\.?0+$/, '') : out;
+function formatNumbers(s) {
+    return s.replace(/(?<![\\\w.])(\d+(?:\.\d+)?)(?:[eE]([+-]?\d+))?(?![\w.])/g, (raw, mantissa, exponent) => {
+        const long = /\.\d{7,}$/.test(mantissa);
+        if (!long && exponent === undefined) return raw;
+        const value = Number(mantissa);
+        // 不把下溢或溢出而无法用 JS Number 表示的输入改写成 0 或 Infinity。
+        const representable = Number.isFinite(value) && (value !== 0 || !/[1-9]/.test(mantissa));
+        const rounded = long && representable ? String(Number(value.toPrecision(7))) : mantissa;
+        const [coefficient, shift] = rounded.split('e');
+        if (shift === undefined && exponent === undefined) return coefficient;
+        // 有效数字舍入可移动小数点；原指数与位移相加，避免重复指数或丢失数量级。
+        const power = BigInt(exponent ?? 0) + BigInt(shift ?? 0);
+        return `${coefficient} \\times 10^{${power}}`;
     });
-}
-
-function fixScientific(s) {
-    return s.replace(/(?<![\\a-zA-Z{])(\d+(?:\.\d+)?)e([+-]?)0*(\d+)(?!\d)/g,
-        (m, mant, sign, exp) => `${mant} \\times 10^{${sign === '-' ? '-' : ''}${exp}}`);
 }
 
 // 二元 + / - 两侧补空格；\text{...} 内部不动；\to、\pm、\cdot 等之后的 - 视为一元负号
@@ -59,17 +62,16 @@ export function normalizeLatex(input) {
         for (const [re, rep] of MACROS) s = s.replace(re, rep);
         s = s.replace(/[−–—×·≈≤≥≠∞π∈∪∩Δ′]/g, (c) => UNICODE_MAP[c] ?? c);
 
-        s = roundLongDecimals(s);
-        s = fixScientific(s);
+        s = s.split(/(\\text\{[^{}]*\})/).map((seg, i) => i % 2 ? seg : formatNumbers(seg)).join('');
 
         // 冗余因子：... \cdot 1、1 \cdot ...、x^{1}（不碰 \int_{0}^{1} 这类上下限）
-        s = s.replace(/\s*\\cdot\s*1(?![0-9.\w])/g, '');
-        s = s.replace(/(?<![0-9.\w}])1\s*\\cdot\s*/g, '');
+        s = s.replace(/\s*\\cdot\s*1(?=\s*(?:$|[+\-=,;)\]}&]|\\(?:quad|qquad|right|end)\b|\\\\))/g, '');
+        s = s.replace(/(?<![0-9.\w}^_])1\s*\\cdot\s*/g, '');
         s = s.replace(/(?<![\\a-zA-Z])([a-zA-Z])\^\{1\}(?![0-9])/g, '$1');
         // 数字/下标/上标 后的 \cdot 接字母、括号、函数名 → 隐式乘法（不碰 \frac：3\frac{1}{2} 会被读成带分数）
         s = s.replace(/(?<=(?<![_^a-zA-Z.])\d|\})\s*\\cdot\s*(?=[a-zA-Z(]|\\(?!frac|dfrac|tfrac|cdot|times|text))/g, '');
         // 冗余项：+ 0、- 0
-        s = s.replace(/(?<=[\w}\)])\s*[+-]\s*0(?![0-9.\w\\])/g, '');
+        s = s.replace(/(?<=[\w}\)])\s*[+-]\s*0(?=\s*(?:$|[+\-=,;)\]}&]|\\(?:quad|qquad|right|end)\b|\\\\))/g, '');
 
         // 符号叠加
         s = s.replace(/\s*\+\s*-\s*/g, ' - ')

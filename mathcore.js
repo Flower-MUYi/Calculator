@@ -15,7 +15,9 @@ export function gcdInt(a, b) {
 /** 将浮点数近似为分母不超过 maxDen 的分数；失败返回 null */
 export function toFrac(val, maxDen = 2000, tol = 1e-9) {
     if (typeof val !== 'number' || !isFinite(val)) return null;
-    if (Math.abs(val - Math.round(val)) < tol) return { num: Math.round(val), den: 1 };
+    if (val === 0) return { num: 0, den: 1 };
+    const nearest = Math.round(val);
+    if (nearest !== 0 && Math.abs(val - nearest) < tol) return { num: nearest, den: 1 };
     const sign = val < 0 ? -1 : 1;
     let x = Math.abs(val);
     let h1 = 1, h0 = 0, k1 = 0, k0 = 1, b = x;
@@ -24,7 +26,7 @@ export function toFrac(val, maxDen = 2000, tol = 1e-9) {
         [h0, h1] = [h1, a * h1 + h0];
         [k0, k1] = [k1, a * k1 + k0];
         if (k1 > maxDen) return null;
-        if (Math.abs(x - h1 / k1) < tol * Math.max(1, x)) {
+        if (h1 !== 0 && Math.abs(x - h1 / k1) < tol * Math.max(1, x)) {
             const g = gcdInt(h1, k1);
             return { num: sign * h1 / g, den: k1 / g };
         }
@@ -716,8 +718,9 @@ export function scanRoots(f, lo = -10, hi = 10, N = 6000) {
     for (let i = 0; i < N; i++) {
         const y0 = ys[i], y1 = ys[i + 1];
         const f0 = isFinite(y0), f1 = isFinite(y1);
+        if (y0 === 0) push(roots, xs[i]);
         if (f0 && f1) {
-            if (y0 === 0) { push(roots, xs[i]); continue; }
+            if (y0 === 0 || y1 === 0) continue;
             if (y0 * y1 < 0) {
                 let a = xs[i], b = xs[i + 1], fa = y0;
                 for (let k = 0; k < 80; k++) {
@@ -744,10 +747,11 @@ export function scanRoots(f, lo = -10, hi = 10, N = 6000) {
             else push(edges, xs[i]);
         }
     }
-    // 相切零点：|f| 的局部极小
+    if (ys[N] === 0) push(roots, hi);
+    // 相切零点：|f| 的非平坦局部极小，误差必须远小于邻域函数值。
     for (let i = 1; i < N; i++) {
         const a = Math.abs(ys[i - 1]), b = Math.abs(ys[i]), c = Math.abs(ys[i + 1]);
-        if (isFinite(a) && isFinite(b) && isFinite(c) && b <= a && b <= c && b < 1e-2) {
+        if (isFinite(a) && isFinite(b) && isFinite(c) && b <= a && b <= c && (b < a || b < c)) {
             let l = xs[i - 1], r = xs[i + 1];
             const g = (x) => Math.abs(safe(x));
             for (let k = 0; k < 100; k++) {
@@ -755,7 +759,9 @@ export function scanRoots(f, lo = -10, hi = 10, N = 6000) {
                 if (g(m1) < g(m2)) r = m2; else l = m1;
             }
             const x = (l + r) / 2;
-            if (g(x) < 1e-7 && !roots.some(q => Math.abs(q - x) < 1e-4)) push(roots, x);
+            const residual = g(x);
+            if ((residual === 0 || residual <= 32 * Number.EPSILON * Math.max(a, c)) &&
+                !roots.some(q => Math.abs(q - x) < 1e-4)) push(roots, x);
         }
     }
     const srt = (arr) => arr.sort((p, q) => p - q);
@@ -815,38 +821,34 @@ export function integrateNumeric(f, a, b) {
 export function solveSignIntervals(f, rel, roots, poles, edges = [], window = null) {
     const call = (x) => { try { const v = f(x); return typeof v === 'number' ? v : NaN; } catch (_) { return NaN; } };
     const strict = rel === '<' || rel === '>';
-    const wantStrict = (v) => (rel[0] === '<' ? v < -1e-12 : v > 1e-12);
-    const pts = [...roots, ...poles, ...edges].sort((a, b) => a - b).filter((x, i, arr) => i === 0 || Math.abs(x - arr[i - 1]) > 1e-7);
-
+    const satisfies = (v) => isFinite(v) && (v === 0 ? !strict : (rel[0] === '<' ? v < 0 : v > 0));
+    const near = (a, b) => Math.abs(a - b) <= 1e-7;
+    const pts = [...roots, ...poles, ...edges].sort((a, b) => a - b).filter((x, i, arr) => i === 0 || !near(x, arr[i - 1]));
     const bounds = window ? [window.lo, ...pts.filter(x => x > window.lo && x < window.hi), window.hi] : [-Infinity, ...pts, Infinity];
-    if (window) { pts.length = 0; pts.push(...bounds.slice(1, -1)); }
-    const segOK = [];
-    for (let i = 0; i < bounds.length - 1; i++) {
-        const l = bounds[i], r = bounds[i + 1];
-        const sample = l === -Infinity ? (r === Infinity ? 0 : r - 1 - Math.abs(r)) : (r === Infinity ? l + 1 + Math.abs(l) : (l + r) / 2);
-        const v = call(sample);
-        segOK.push(isFinite(v) && wantStrict(v));
-    }
-    const ptOK = pts.map(x => {
+    const included = bounds.map(x => {
+        if (!Number.isFinite(x) || poles.some(p => near(p, x))) return false;
         const v = call(x);
-        if (!isFinite(v)) return false;
-        return strict ? wantStrict(v) : (rel[0] === '<' ? v <= 1e-9 : v >= -1e-9);
+        if (!Number.isFinite(v)) return false;
+        // 根已经过求解器确认；这里容许小的代回误差，但不把任意邻域值当作 0。
+        if (roots.some(r => near(r, x)) && Math.abs(v) <= 1e-9) return !strict;
+        return satisfies(v);
     });
 
     const out = [];
     let cur = null;
-    for (let i = 0; i < segOK.length; i++) {
-        if (segOK[i]) {
-            const lc = i > 0 ? ptOK[i - 1] : !!window;
-            const rc = i < pts.length ? ptOK[i] : !!window;
-            if (cur && ptOK[i - 1]) { cur.r = bounds[i + 1]; cur.rc = rc; }
-            else { if (cur) out.push(cur); cur = { l: bounds[i], r: bounds[i + 1], lc, rc }; }
+    for (let i = 0; i < bounds.length - 1; i++) {
+        const l = bounds[i], r = bounds[i + 1];
+        const sample = l === -Infinity ? (r === Infinity ? 0 : r - 1 - Math.abs(r)) : (r === Infinity ? l + 1 + Math.abs(l) : (l + r) / 2);
+        if (satisfies(call(sample))) {
+            if (cur && included[i]) { cur.r = r; cur.rc = included[i + 1]; }
+            else { if (cur) out.push(cur); cur = { l, r, lc: included[i], rc: included[i + 1] }; }
         } else if (cur) { out.push(cur); cur = null; }
     }
     if (cur) out.push(cur);
-    // 孤立成立的点（≤ / ≥ 时）
-    pts.forEach((x, j) => {
-        if (ptOK[j] && !out.some(s => x >= s.l - 1e-9 && x <= s.r + 1e-9)) out.push({ l: x, r: x, lc: true, rc: true, point: true });
+    bounds.forEach((x, i) => {
+        if (included[i] && !out.some(s => (x > s.l || (x === s.l && s.lc)) && (x < s.r || (x === s.r && s.rc)))) {
+            out.push({ l: x, r: x, lc: true, rc: true, point: true });
+        }
     });
     return out.sort((a, b) => a.l - b.l);
 }

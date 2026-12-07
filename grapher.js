@@ -263,6 +263,50 @@ function withAlpha(color, a) {
 
 const easeOutCubic = (t) => 1 - Math.pow(1 - t, 3);
 
+function evaluate(fn, x) {
+    try {
+        const y = fn(x);
+        return Number.isFinite(y) ? y : NaN;
+    } catch (e) { return NaN; }
+}
+
+/** Follow the curve in screen space, splitting suspicious spans rather than
+ * connecting across a jump or rejecting a steep but straight segment. */
+function sampleCurvePath(width, step, sample, quick) {
+    const path = new Path2D();
+    const minWidth = quick ? 0.125 : 0.04;
+    const tolerance = quick ? 1.25 : 0.55;
+    let penX = NaN;
+
+    const draw = (x, y, nextX, nextY) => {
+        if (penX !== x) path.moveTo(x, y);
+        path.lineTo(nextX, nextY);
+        penX = nextX;
+    };
+    const trace = (x, y, nextX, nextY) => {
+        const midX = (x + nextX) / 2;
+        const midY = sample(midX);
+        const finite = Number.isFinite(y) && Number.isFinite(midY) && Number.isFinite(nextY);
+        if (finite && Math.abs(midY - (y + nextY) / 2) <= tolerance) {
+            draw(x, y, nextX, nextY);
+        } else if (nextX - x > minWidth && (Number.isFinite(y) || Number.isFinite(midY) || Number.isFinite(nextY))) {
+            trace(x, y, midX, midY);
+            trace(midX, midY, nextX, nextY);
+        } else {
+            penX = NaN;
+        }
+    };
+
+    let x = 0, y = sample(0);
+    for (let nextX = Math.min(step, width); x < width; nextX = Math.min(nextX + step, width)) {
+        const nextY = sample(nextX);
+        trace(x, y, nextX, nextY);
+        x = nextX;
+        y = nextY;
+    }
+    return path;
+}
+
 // ==========================================
 // 主类
 // ==========================================
@@ -351,32 +395,37 @@ export class InteractiveGrapher {
     requestRender() {
         if (this.renderPending) return;
         this.renderPending = true;
-        requestAnimationFrame(() => { this.renderPending = false; this.render(); });
-    }
-
-    startLoop() {
-        if (this.loop) return;
-        const step = (now) => {
-            let active = false;
+        requestAnimationFrame((now) => {
+            this.renderPending = false;
             if (this.viewAnim) {
                 const a = this.viewAnim;
-                const t = Math.min(1, (now - a.t0) / a.dur), e = easeOutCubic(t);
-                for (const k of ['cx', 'cy']) this.view[k] = a.from[k] + (a.to[k] - a.from[k]) * e;
-                for (const k of ['sx', 'sy']) this.view[k] = Math.exp(Math.log(a.from[k]) + (Math.log(a.to[k]) - Math.log(a.from[k])) * e);
-                if (t >= 1) { this.viewAnim = null; this.refreshIntersections(); } else active = true;
+                const t = Math.max(0, Math.min(1, (now - a.t0) / a.dur)), e = easeOutCubic(t);
+                if (t >= 1) {
+                    Object.assign(this.view, a.to);
+                    this.viewAnim = null;
+                    this.refreshIntersections();
+                } else {
+                    for (const k of ['cx', 'cy']) this.view[k] = a.from[k] + (a.to[k] - a.from[k]) * e;
+                    for (const k of ['sx', 'sy']) this.view[k] = Math.exp(Math.log(a.from[k]) + (Math.log(a.to[k]) - Math.log(a.from[k])) * e);
+                }
             }
-            if (this.reveal) {
-                if (now - this.reveal.t0 >= this.reveal.dur) this.reveal = null; else active = true;
-            }
+            if (this.reveal && now - this.reveal.t0 >= this.reveal.dur) this.reveal = null;
             this.render(now);
-            if (active) this.loop = requestAnimationFrame(step); else this.loop = null;
-        };
-        this.loop = requestAnimationFrame(step);
+            if (this.viewAnim || this.reveal) this.requestRender();
+        });
     }
+
+    startLoop() { this.requestRender(); }
 
     animateTo(target, dur = 420) {
         if (!target) return;
-        if (this.reduceMotion || !this.width) { Object.assign(this.view, target); this.requestRender(); return; }
+        if (this.reduceMotion || !this.width || dur <= 0) {
+            this.cancelAnim();
+            Object.assign(this.view, target);
+            this.refreshIntersections();
+            this.requestRender();
+            return;
+        }
         this.viewAnim = { t0: performance.now(), dur, from: { ...this.view }, to: { ...target } };
         this.startLoop();
     }
@@ -452,7 +501,9 @@ export class InteractiveGrapher {
             e.preventDefault();
             this.cancelAnim();
             const rect = c.getBoundingClientRect();
-            const f = Math.exp(-e.deltaY * (e.ctrlKey ? 0.012 : 0.0016));
+            const delta = e.deltaY * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? this.height : 1);
+            const f = Math.exp(-delta * (e.ctrlKey ? 0.012 : 0.0016));
+            this.wheelActive = true;
             this.setZoomAt(e.clientX - rect.left, e.clientY - rect.top, this.view.sx * f, this.view.sy * f);
             this.handleHover(e);
         }, { passive: false });
@@ -469,7 +520,14 @@ export class InteractiveGrapher {
                 '+': () => this.zoom(1.25), '=': () => this.zoom(1.25), '-': () => this.zoom(0.8), '_': () => this.zoom(0.8),
                 '0': () => this.resetView()
             };
-            if (map[e.key]) { e.preventDefault(); this.cancelAnim(); map[e.key](); this.requestRender(); }
+            if (Object.hasOwn(map, e.key)) {
+                e.preventDefault();
+                const isPan = e.key.startsWith('Arrow');
+                if (isPan) this.cancelAnim();
+                map[e.key]();
+                if (isPan) this.refreshIntersections();
+                this.requestRender();
+            }
         });
 
         const q = (s) => this.container.querySelector(s);
@@ -482,7 +540,11 @@ export class InteractiveGrapher {
     /** 平移 / 缩放结束后，按新的可视范围重新检测交点 */
     refreshIntersections() {
         clearTimeout(this._ixTimer);
-        this._ixTimer = setTimeout(() => { this.detectIntersections(); this.requestRender(); }, 160);
+        this._ixTimer = setTimeout(() => {
+            this.wheelActive = false;
+            this.detectIntersections();
+            this.requestRender();
+        }, 160);
     }
 
     clampScale(v) { return Math.min(Math.max(v, 0.2), 2e5); }
@@ -498,8 +560,10 @@ export class InteractiveGrapher {
     }
 
     zoom(factor) {
-        const to = { cx: this.view.cx, cy: this.view.cy, sx: this.clampScale(this.view.sx * factor), sy: this.clampScale(this.view.sy * factor) };
+        const target = this.viewAnim?.zoom ? this.viewAnim.to : this.view;
+        const to = { cx: target.cx, cy: target.cy, sx: this.clampScale(target.sx * factor), sy: this.clampScale(target.sy * factor) };
         this.animateTo(to, 220);
+        if (this.viewAnim) this.viewAnim.zoom = true;
     }
 
     resetView() { this.animateTo({ cx: 0, cy: 0, sx: 40, sy: 40 }, 380); }
@@ -508,19 +572,27 @@ export class InteractiveGrapher {
     autoFit(animate = true) {
         const target = computeSmartView(this.plotData, this.width || 600, this.height || 400);
         if (!target) { this.resetView(); return; }
-        if (animate) this.animateTo(target); else { Object.assign(this.view, target); this.requestRender(); }
+        if (animate) this.animateTo(target);
+        else {
+            this.cancelAnim();
+            Object.assign(this.view, target);
+            this.requestRender();
+        }
     }
 
     resize() {
         const rect = this.canvas.getBoundingClientRect();
         if (!rect.width || !rect.height) return;
         const first = !this.width;
-        this.dpr = Math.min(window.devicePixelRatio || 1, 3);
+        const dpr = Math.min(window.devicePixelRatio || 1, 3);
+        if (rect.width === this.width && rect.height === this.height && dpr === this.dpr) return;
+        this.dpr = dpr;
         this.width = rect.width;
         this.height = rect.height;
         this.canvas.width = Math.round(this.width * this.dpr);
         this.canvas.height = Math.round(this.height * this.dpr);
         if (first && this.pendingFit) { this.pendingFit = false; this.autoFit(false); this.detectIntersections(); }
+        else if (!first) this.refreshIntersections();
         this.requestRender();
     }
 
@@ -537,6 +609,8 @@ export class InteractiveGrapher {
     }
 
     setData(plotData) {
+        this.cancelAnim();
+        this.reveal = null;
         const data = plotData || { layers: [], points: [], areas: [] };
         data.layers = (data.layers || []).map((l, i) => ({ ...l, color: l.color || PALETTE[i % PALETTE.length] }));
         this.plotData = data;
@@ -586,34 +660,41 @@ export class InteractiveGrapher {
 
         const xMin = this.s2x(0), xMax = this.s2x(this.width);
         const n = 220, step = (xMax - xMin) / n;
-        const f = (fn, x) => { try { return fn(x); } catch (e) { return NaN; } };
+        if (!(step > 0) || !Number.isFinite(step)) return;
+        const sampleX = Array.from({ length: n + 1 }, (_, k) => xMin + k * step);
+        const samples = layers.map(l => sampleX.map(x => evaluate(l.fn, x)));
 
         for (let i = 0; i < layers.length; i++) {
             for (let j = i + 1; j < layers.length; j++) {
                 const f1 = layers[i].fn, f2 = layers[j].fn;
-                let prevDiff = f(f1, xMin) - f(f2, xMin);
+                let prevDiff = samples[i][0] - samples[j][0];
                 for (let k = 1; k <= n; k++) {
-                    const x = xMin + k * step;
-                    const diff = f(f1, x) - f(f2, x);
-                    if (!isNaN(prevDiff) && !isNaN(diff) && prevDiff * diff <= 0 && Math.abs(diff - prevDiff) * this.view.sy < this.height) {
-                        let l = x - step, r = x;
-                        const dl = f(f1, l) - f(f2, l);
-                        for (let t = 0; t < 30; t++) {
-                            const mid = (l + r) / 2;
-                            const md = f(f1, mid) - f(f2, mid);
-                            if (md * dl <= 0) r = mid; else l = mid;
-                        }
-                        const rx = (l + r) / 2, ry = f(f1, rx);
-                        if (isFinite(ry) && Math.abs(ry) < 1e6 && !this.detectedIntersections.some(p => Math.abs(p.x - rx) < step * 0.5 && Math.abs(p.y - ry) < 1e-3)) {
-                            const n1 = layers[i].name || layers[i].label, n2 = layers[j].name || layers[j].label;
-                            this.detectedIntersections.push({
-                                x: rx, y: ry, label: `交点 (${n1} ∩ ${n2})`, name: '曲线交点',
-                                latex: `\\left(${formatCoord(rx)}, ${formatCoord(ry)}\\right)`, note: `${n1} ∩ ${n2}`,
-                                type: 'intersection', style: 'solid', color: '#facc15'
-                            });
-                        }
-                    }
+                    const diff = samples[i][k] - samples[j][k], leftDiff = prevDiff;
                     prevDiff = diff;
+                    if (!Number.isFinite(leftDiff) || !Number.isFinite(diff) || (leftDiff === 0 && diff === 0)) continue;
+                    if (leftDiff !== 0 && diff !== 0 && (leftDiff < 0) === (diff < 0)) continue;
+
+                    let l = sampleX[k - 1], r = sampleX[k];
+                    if (leftDiff === 0) r = l;
+                    else if (diff === 0) l = r;
+                    for (let t = 0; t < 32 && l < r; t++) {
+                        const mid = l + (r - l) / 2;
+                        const md = evaluate(f1, mid) - evaluate(f2, mid);
+                        if (!Number.isFinite(md)) { l = r = NaN; break; }
+                        if (md === 0) { l = r = mid; break; }
+                        if ((md < 0) === (leftDiff < 0)) l = mid; else r = mid;
+                    }
+                    if (!Number.isFinite(l)) continue;
+                    const rx = l + (r - l) / 2, ry = evaluate(f1, rx), otherY = evaluate(f2, rx);
+                    // A sign change alone can be a discontinuity, not an intersection.
+                    if (!Number.isFinite(ry) || !Number.isFinite(otherY) || Math.abs(ry) >= 1e6 || Math.abs(ry - otherY) * this.view.sy > 0.05) continue;
+                    if (this.detectedIntersections.some(p => Math.abs(p.x - rx) < step * 0.5 && Math.abs(p.y - ry) < 1e-3)) continue;
+                    const n1 = layers[i].name || layers[i].label, n2 = layers[j].name || layers[j].label;
+                    this.detectedIntersections.push({
+                        x: rx, y: ry, label: `交点 (${n1} ∩ ${n2})`, name: '曲线交点',
+                        latex: `\\left(${formatCoord(rx)}, ${formatCoord(ry)}\\right)`, note: `${n1} ∩ ${n2}`,
+                        type: 'intersection', style: 'solid', color: '#facc15'
+                    });
                 }
             }
         }
@@ -697,7 +778,7 @@ export class InteractiveGrapher {
         ctx.clearRect(0, 0, this.width, this.height);
 
         let t = 1;
-        if (this.reveal) t = easeOutCubic(Math.min(1, ((now || performance.now()) - this.reveal.t0) / this.reveal.dur));
+        if (this.reveal) t = easeOutCubic(Math.max(0, Math.min(1, ((now ?? performance.now()) - this.reveal.t0) / this.reveal.dur)));
 
         this.drawGrid();
         this.drawAreas(t);
@@ -870,9 +951,14 @@ export class InteractiveGrapher {
         const layers = this.plotData.layers;
         if (!layers || !layers.length) return;
         const ctx = this.ctx;
-        const quick = this.isDragging || !!this.viewAnim || this.pinch;
+        const quick = this.isDragging || !!this.viewAnim || !!this.pinch || this.wheelActive;
         const pixelStep = quick ? 4 : 1.25;
-        const jump = this.height * 0.85;
+        const { cx, cy, sx, sy } = this.view;
+        const viewport = [this.width, this.height, cx, cy, sx, sy, pixelStep].join(':');
+        if (viewport !== this.pathsViewport) {
+            this.pathsViewport = viewport;
+            this.layerPaths = new WeakMap();
+        }
 
         ctx.save();
         if (t < 1) { ctx.beginPath(); ctx.rect(0, 0, this.width * t, this.height); ctx.clip(); }
@@ -880,17 +966,17 @@ export class InteractiveGrapher {
 
         layers.forEach(layer => {
             if (layer.visible === false || typeof layer.fn !== 'function' || layer.vline !== undefined) return;
-            const path = new Path2D();
-            let drawing = false, lastY = 0;
-            for (let sx = 0; sx <= this.width + pixelStep; sx += pixelStep) {
-                let my; try { my = layer.fn(this.s2x(sx)); } catch (e) { my = NaN; }
-                if (typeof my !== 'number' || !isFinite(my)) { drawing = false; continue; }
-                const sy = this.y2s(my);
-                if (!isFinite(sy) || Math.abs(sy) > 1e5) { drawing = false; continue; }
-                if (drawing && Math.abs(sy - lastY) > jump) drawing = false;
-                if (!drawing) { path.moveTo(sx, sy); drawing = true; } else path.lineTo(sx, sy);
-                lastY = sy;
+            const fn = layer.fn;
+            let cached = this.layerPaths.get(layer);
+            if (cached?.fn !== fn) {
+                const sample = (screenX) => {
+                    const screenY = this.y2s(evaluate(fn, this.s2x(screenX)));
+                    return Math.abs(screenY) <= 1e5 ? screenY : NaN;
+                };
+                cached = { fn, path: sampleCurvePath(this.width, pixelStep, sample, quick) };
+                this.layerPaths.set(layer, cached);
             }
+            const path = cached.path;
             const focused = this.hoveredCurve && this.hoveredCurve.layer === layer;
             const width = (layer.lineWidth || 2.4) + (focused ? 0.8 : 0);
             ctx.setLineDash(layer.dash || []);

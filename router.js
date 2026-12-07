@@ -75,7 +75,7 @@ function extractLimitPoint(pointNode, dirNode) {
 }
 
 export function routeCalculation(ast, rawCE) {
-    if (!ast) return { resultLatex: "", steps: [] };
+    if (isNothing(ast)) return { resultLatex: "", steps: [] };
     // 所有 LaTeX 输出统一走规范打印器（排序、括号、上下标）
     const ce = wrapCE(rawCE);
 

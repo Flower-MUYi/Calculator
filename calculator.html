@@ -188,15 +188,16 @@
             .mobile-menu-trigger:active { background: #e3e9fb; color: var(--accent-deep); }
             #mobileMathMenu {
                 position: fixed; inset: auto; margin: 0; padding: 0; width: min(calc(100% - 20px), 320px);
+                max-width: none;
                 border: 1px solid var(--rule); border-radius: 8px; background: var(--sheet); color: var(--ink);
                 box-shadow: 0 8px 28px rgba(24, 35, 58, .18);
             }
             #mobileMathMenu::backdrop { background: transparent; }
             #mobileMathMenu[open] { display: flex; flex-direction: column; overflow: hidden; }
-            .mobile-menu-header { display: flex; gap: 6px; align-items: center; padding: 0 8px; border-bottom: 1px solid var(--rule); }
+            .mobile-menu-header { display: flex; flex: none; gap: 6px; align-items: center; padding: 0 8px; border-bottom: 1px solid var(--rule); }
             .mobile-menu-header strong { flex: 1; padding-inline-start: 4px; font-size: .875rem; }
             .mobile-menu-header button { min-width: 44px; }
-            #mobileMathItems { overflow-y: auto; overscroll-behavior: contain; padding: 4px; }
+            #mobileMathItems { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px; }
             #mobileMathItems button {
                 display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px;
                 padding: 6px 10px; text-align: start; border: 0; border-radius: 4px; color: inherit; background: transparent;
@@ -208,7 +209,7 @@
                 min-height: 54px; padding: 4px 8px; font-weight: 500;
             }
             .mobile-formula-preview {
-                display: grid; place-items: center; min-height: 39px; padding: 4px 6px;
+                display: grid; place-items: center; min-height: 39px; padding: 4px 6px; overflow: hidden;
                 border: 1px solid var(--rule); border-radius: 5px; background: var(--paper);
                 color: var(--accent-deep); font-size: .92rem;
             }
@@ -229,6 +230,7 @@
             .entry .actions .hint { display: none; }
             .examples > summary, .chips button, .btn-quiet, #matrixSizeDialog button { min-height: 44px; }
             .examples > summary { align-content: center; }
+            .chips .chip { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
             .answer-head { flex-wrap: wrap; }
             #resultOutput { display: block; font-size: 1.3rem; }
             .step { padding-left: 0; }
@@ -238,6 +240,11 @@
             .step-math { padding: 8px; font-size: 1rem; }
             .step-math .mtable .arraycolsep { width: .65em; }
             #resultOutput, .step-math { overscroll-behavior-x: contain; }
+            /* 短公式仍居中，长公式从左端开始，第一列不会被裁掉。 */
+            #resultOutput .hl.block .katex-display > .katex, .step-math .katex-display > .katex {
+                display: block; width: max-content; margin-inline: auto;
+            }
+            #answerTitle { scroll-margin-top: 12px; }
             #graphContainer { --gr-h: 320px; }
             #graphContainer .gr-btn { width: 44px; height: 44px; }
             #graphContainer .gr-legend { right: 62px; max-height: 100px; overflow: auto; }
@@ -291,7 +298,7 @@
                 <section class="sheet entry" aria-labelledby="entryTitle">
                     <h2 id="entryTitle">输入公式</h2>
                     <div class="formula-field"><math-field id="myMathInput" aria-label="公式输入框"></math-field>
-                    <button class="mobile-menu-trigger" type="button" id="mobileMathOpen" aria-label="公式菜单" aria-haspopup="dialog"><span aria-hidden="true">☰</span></button></div>
+                    <button class="mobile-menu-trigger" type="button" id="mobileMathOpen" aria-label="公式菜单" aria-haspopup="dialog" aria-controls="mobileMathMenu" aria-expanded="false"><span aria-hidden="true">☰</span></button></div>
 
                     <div class="actions">
                         <button class="btn-run" id="calcBtn" type="button">开始计算</button>
@@ -353,6 +360,12 @@
         const resultOutput = $('resultOutput');
         const stepsContainer = $('stepsContainer');
         const statusEl = $('engineStatus');
+        const mobileLayout = window.matchMedia('(max-width: 560px)');
+        function dismissMobileKeyboard() {
+            if (!mobileLayout.matches) return;
+            window.mathVirtualKeyboard?.hide();
+            if (document.activeElement === mathInput) mathInput.blur();
+        }
         const timingEl = $('timing');
         MathfieldElement.strings = { 'zh-cn': {
             'tooltip.menu': '菜单', 'tooltip.cut to clipboard': '剪切到剪贴板',
@@ -406,6 +419,7 @@
                 matrixSelection = mathInput.selection;
                 rowsInput.value = colsInput.value = '2';
                 $('matrixSizeTitle').textContent = square ? '自定义行列式尺寸' : '自定义矩阵尺寸';
+                dismissMobileKeyboard();
                 sizeDialog.showModal();
                 rowsInput.select();
             }
@@ -467,6 +481,7 @@
             ] }];
         });
         const mobileMenu = $('mobileMathMenu');
+        const mobileTrigger = $('mobileMathOpen');
         const mobileItems = $('mobileMathItems');
         const mobileBack = $('mobileMathBack');
         const mobileMenuPath = [];
@@ -534,22 +549,49 @@
                 (cell && current.item.id === 'insert-matrix' ? grid : mobileItems).append(button);
             }
             mobileItems.scrollTop = 0;
+            if (mobileMenu.open) {
+                (mobileItems.querySelector('button:not([disabled])') || $('mobileMathClose')).focus({ preventScroll: true });
+            }
         }
 
-        $('mobileMathOpen').addEventListener('click', () => {
+        function positionMobileMenu() {
+            if (!mobileMenu.open) return;
+            if (!mobileLayout.matches) { mobileMenu.close(); return; }
+
+            const viewport = window.visualViewport;
+            const doc = document.documentElement;
+            const left = (viewport?.offsetLeft ?? 0) + 10;
+            const right = left + (viewport?.width ?? doc.clientWidth) - 20;
+            const top = (viewport?.offsetTop ?? 0) + 10;
+            const bottom = top + (viewport?.height ?? doc.clientHeight) - 20;
+            const anchor = mobileTrigger.getBoundingClientRect();
+            const width = Math.max(0, Math.min(320, right - left));
+            const above = anchor.top - 4 - top;
+            const below = bottom - anchor.bottom - 4;
+            // 键盘占据窗口或按钮不在可见区域时，让菜单留在可见窗口内。
+            const anchored = anchor.bottom > top && anchor.top < bottom && Math.max(above, below) >= 150;
+            const openBelow = below >= Math.min(above, 300);
+
+            mobileMenu.style.width = width + 'px';
+            mobileMenu.style.left = Math.max(left, Math.min(anchor.right - width, right - width)) + 'px';
+            mobileMenu.style.top = !anchored || openBelow ? (!anchored ? top : anchor.bottom + 4) + 'px' : 'auto';
+            mobileMenu.style.bottom = anchored && !openBelow ? (doc.clientHeight - anchor.top + 4) + 'px' : 'auto';
+            mobileMenu.style.maxHeight = Math.max(0, !anchored ? bottom - top : openBelow ? below : above) + 'px';
+        }
+
+        mobileTrigger.addEventListener('click', () => {
             mobileSelection = mathInput.selection;
+            dismissMobileKeyboard();
             mobileMenuPath.length = 0;
             renderMobileMenu();
-            const anchor = $('mobileMathOpen').getBoundingClientRect();
-            const below = document.documentElement.clientHeight - anchor.bottom;
-            const above = anchor.top;
-            const openBelow = below >= Math.min(above, 300);
-            mobileMenu.style.right = Math.max(10, document.documentElement.clientWidth - anchor.right) + 'px';
-            mobileMenu.style.top = openBelow ? (anchor.bottom + 4) + 'px' : 'auto';
-            mobileMenu.style.bottom = openBelow ? 'auto' : (document.documentElement.clientHeight - anchor.top + 4) + 'px';
-            mobileMenu.style.maxHeight = Math.max(0, (openBelow ? below : above) - 12) + 'px';
             mobileMenu.showModal();
+            mobileTrigger.setAttribute('aria-expanded', 'true');
+            positionMobileMenu();
         });
+        mobileMenu.addEventListener('close', () => mobileTrigger.setAttribute('aria-expanded', 'false'));
+        window.addEventListener('resize', positionMobileMenu);
+        window.visualViewport?.addEventListener('resize', positionMobileMenu);
+        window.visualViewport?.addEventListener('scroll', positionMobileMenu);
         mobileBack.addEventListener('click', () => {
             mobileMenuPath.pop();
             renderMobileMenu();
@@ -630,7 +672,7 @@
                 mathInput.value = ex.latex;
                 updateAST();
                 runCalculation();
-                mathInput.focus();
+                if (!mobileLayout.matches) mathInput.focus();
             });
             chips.appendChild(b);
         });
@@ -709,16 +751,34 @@
 
         // ---------- 计算 ----------
         let ce = null;
+        function revealMobileResult() {
+            if (!mobileLayout.matches) return;
+            resultOutput.scrollLeft = 0;
+            requestAnimationFrame(() => {
+                const heading = $('answerTitle');
+                const rect = heading.getBoundingClientRect();
+                const top = window.visualViewport?.offsetTop ?? 0;
+                const height = window.visualViewport?.height ?? document.documentElement.clientHeight;
+                if (rect.top < top || rect.bottom + 44 > top + height) {
+                    heading.scrollIntoView({ block: 'start' });
+                }
+            });
+        }
+
         function runCalculation() {
+            if (calcBtn.disabled) return;
+            dismissMobileKeyboard();
             if (!ce) { showProblem('计算引擎还没有加载完成，请稍候再试。'); return; }
             const latex = (mathInput.getValue ? mathInput.getValue('latex') : mathInput.value) || '';
             if (!latex.trim()) {
                 showProblem('还没有输入公式。在上方输入框键入，或点一个例子。');
+                revealMobileResult();
                 return;
             }
             const currentAST = getCurrentAST(latex);
             if (currentAST === null || currentAST === undefined) {
                 showProblem('公式无法解析，请检查括号和运算符是否完整。');
+                revealMobileResult();
                 return;
             }
             calcBtn.disabled = true;
@@ -736,6 +796,7 @@
                 } finally {
                     calcBtn.disabled = false;
                     calcBtn.textContent = '开始计算';
+                    revealMobileResult();
                 }
             }, 20);
         }
@@ -767,7 +828,7 @@
 
             mathInput.addEventListener('input', updateAST);
             mathInput.addEventListener('keydown', (e) => {
-                if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); runCalculation(); }
+                if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); runCalculation(); }
             });
             setTimeout(updateAST, 300);
             calcBtn.addEventListener('click', runCalculation);

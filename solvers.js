@@ -117,7 +117,7 @@ export function tidyLatex(str) {
             .replace(/\^\{1\}(?![0-9.])/g, '')
             .replace(/(?<![0-9.\w\\{^_])1\s*(?:\\cdot\s*)?(?=(?:[a-zA-Z]\b|\\(?:sin|cos|tan|cot|sec|csc|ln|log|pi|exp|sqrt|frac|arctan|arcsin|arccos|mathrm)))/g, '')
             .replace(/\\frac\{-([^{}]+)\}\{([^{}]+)\}/g, '-\\frac{$1}{$2}')
-            .replace(/\s*\+\s*0(?![0-9.\w])/g, '')
+            .replace(/\s*\+\s*0(?=\s*(?:$|[+\-=,;)\]}&]|\\(?:quad|qquad|right|end)\b|\\\\))/g, '')
             .replace(/^0\s*\+\s*/, '')
             .replace(/\+\s*-/g, '- ')
             .replace(/-\s*-/g, '+ ')
@@ -2418,7 +2418,7 @@ export function solveInequality({ lhs, rhs, rel }, ce) {
         const l = bnds[i], r = bnds[i + 1];
         const s = l === -Infinity ? (r === Infinity ? 0 : r - 1 - Math.abs(r)) : (r === Infinity ? l + 1 + Math.abs(l) : (l + r) / 2);
         const val = F(s);
-        rows.push(`(${l === -Infinity ? '-\\infty' : rootLatex(l)}, ${r === Infinity ? '+\\infty' : rootLatex(r)}) & ${isFinite(val) ? (val > 0 ? 'F > 0' : 'F < 0') : '\\text{无定义}'}`);
+        rows.push(`(${l === -Infinity ? '-\\infty' : rootLatex(l)}, ${r === Infinity ? '+\\infty' : rootLatex(r)}) & ${isFinite(val) ? (val > 0 ? 'F > 0' : val < 0 ? 'F < 0' : 'F = 0') : '\\text{无定义}'}`);
     }
     steps.push({ title: '在每个区间取试探点判断 F 的符号', latex: `\\begin{aligned} ${rows.join(' \\\\ ')} \\end{aligned}` });
 
