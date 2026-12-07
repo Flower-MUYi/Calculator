@@ -311,6 +311,9 @@ function sampleCurvePath(width, step, sample, quick) {
 // 主类
 // ==========================================
 
+const TOUCH_TAP_SLOP = 8;
+const TOUCH_POINT_RADIUS = 22;
+
 export class InteractiveGrapher {
     constructor(containerId) {
         this.container = document.getElementById(containerId);
@@ -324,6 +327,9 @@ export class InteractiveGrapher {
         this.isDragging = false;
         this.pointers = new Map();
         this.pinch = null;
+        this.touchTap = null;
+        this.selectedTouchPoints = null;
+        this.lastPointerType = null;
         this.renderPending = false;
         this.reveal = null;
         this.viewAnim = null;
@@ -341,7 +347,11 @@ export class InteractiveGrapher {
         } else {
             window.addEventListener('resize', () => this.resize());
         }
-        window.addEventListener('katex-loaded', () => { this.updateLegend(); this.requestRender(); });
+        window.addEventListener('katex-loaded', () => {
+            this.updateLegend();
+            if (this.selectedTouchPoints) this.showPointTip(this.selectedTouchPoints);
+            this.requestRender();
+        });
     }
 
     // ---------- DOM ----------
@@ -356,7 +366,7 @@ export class InteractiveGrapher {
     initDOM() {
         this.container.innerHTML = `
             <div class="gr-wrap graph-wrapper">
-                <canvas id="graph-canvas" class="gr-canvas" tabindex="0" role="img" aria-label="函数图像，可拖动平移，滚轮缩放；方向键平移，加减号缩放，0 键复位"></canvas>
+                <canvas id="graph-canvas" class="gr-canvas" tabindex="0" role="img" aria-label="函数图像，可拖动平移，滚轮缩放，轻触特征点查看详情；方向键平移，加减号缩放，0 键复位"></canvas>
                 <div id="graph-legend" class="gr-legend"></div>
                 <div class="gr-empty" id="graph-empty">输入公式并点击“开始计算”<br>函数图像会显示在这里</div>
                 <div class="gr-readout" id="graph-readout"></div>
@@ -439,9 +449,16 @@ export class InteractiveGrapher {
         c.addEventListener('pointerdown', (e) => {
             if (e.pointerType === 'mouse' && e.button !== 0) return;
             try { c.setPointerCapture(e.pointerId); } catch (err) { }
+            const touch = e.pointerType === 'touch';
+            this.lastPointerType = e.pointerType;
+            this.touchTap = touch && this.pointers.size === 0
+                ? { id: e.pointerId, x: e.clientX, y: e.clientY } : null;
             this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
             this.cancelAnim();
-            this.tooltip.style.display = 'none';
+            if (!this.touchTap || !this.selectedTouchPoints) {
+                if (touch || this.selectedTouchPoints) this.setTouchPointTip(null);
+                else this.tooltip.style.display = 'none';
+            }
             if (this.pointers.size === 1) {
                 this.isDragging = true;
                 this.dragStart = { x: e.clientX, y: e.clientY };
@@ -459,6 +476,11 @@ export class InteractiveGrapher {
                 return;
             }
             this.pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+            if (this.touchTap?.id === e.pointerId) {
+                if (Math.hypot(e.clientX - this.touchTap.x, e.clientY - this.touchTap.y) <= TOUCH_TAP_SLOP) return;
+                this.touchTap = null;
+                if (this.selectedTouchPoints) this.setTouchPointTip(null);
+            }
             if (this.pointers.size >= 2 && this.pinch) {
                 const [a, b] = [...this.pointers.values()];
                 const dist = Math.hypot(a.x - b.x, a.y - b.y) || 1;
@@ -474,11 +496,21 @@ export class InteractiveGrapher {
         });
 
         const end = (e) => {
+            if (!this.pointers.has(e.pointerId)) return;
+            const tap = this.touchTap;
+            this.touchTap = null;
             this.pointers.delete(e.pointerId);
             if (this.pointers.size < 2) this.pinch = null;
             if (this.pointers.size === 0) {
                 this.isDragging = false;
                 c.classList.remove('is-grabbing');
+                if (tap) {
+                    if (e.type === 'pointerup' && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) <= TOUCH_TAP_SLOP) {
+                        this.setTouchPointTip(this.findTouchPoints(e));
+                    } else if (e.type === 'pointerup') {
+                        this.setTouchPointTip(null);
+                    }
+                }
                 this.requestRender();
                 this.refreshIntersections();
             } else if (this.pointers.size === 1) {
@@ -489,8 +521,10 @@ export class InteractiveGrapher {
         };
         c.addEventListener('pointerup', end);
         c.addEventListener('pointercancel', end);
-        c.addEventListener('pointerleave', () => {
-            if (this.isDragging) return;
+        c.addEventListener('lostpointercapture', end);
+        c.addEventListener('pointerleave', (e) => {
+            // Touch pointers can leave immediately after pointerup.
+            if (e.pointerType === 'touch' || this.isDragging || this.selectedTouchPoints) return;
             this.hoveredPoint = null; this.hoveredCurve = null;
             this.tooltip.style.display = 'none';
             this.readout.classList.remove('on');
@@ -508,7 +542,9 @@ export class InteractiveGrapher {
             this.handleHover(e);
         }, { passive: false });
 
-        c.addEventListener('dblclick', () => this.autoFit());
+        c.addEventListener('dblclick', () => {
+            if (this.lastPointerType !== 'touch') this.autoFit();
+        });
 
         c.addEventListener('keydown', (e) => {
             const pan = 60;
@@ -614,6 +650,8 @@ export class InteractiveGrapher {
         const data = plotData || { layers: [], points: [], areas: [] };
         data.layers = (data.layers || []).map((l, i) => ({ ...l, color: l.color || PALETTE[i % PALETTE.length] }));
         this.plotData = data;
+        this.touchTap = null;
+        this.selectedTouchPoints = null;
         this.hoveredPoint = null; this.hoveredCurve = null;
         this.tooltip.style.display = 'none';
         this.updateLegend();
@@ -646,6 +684,7 @@ export class InteractiveGrapher {
             chip.addEventListener('click', () => {
                 layer.visible = layer.visible === false;
                 chip.setAttribute('aria-pressed', layer.visible !== false ? 'true' : 'false');
+                if (this.selectedTouchPoints) this.setTouchPointTip(null);
                 this.detectIntersections();
                 this.requestRender();
             });
@@ -711,8 +750,54 @@ export class InteractiveGrapher {
         this.tooltip.style.top = `${top}px`;
     }
 
+    showPointTip(points) {
+        const p0 = points[0];
+        const items = points.map(p => {
+            const parsed = p.latex ? { name: p.name, latex: p.latex, note: p.note } : parseMathString(p.label);
+            const note = p.note || parsed.note;
+            return `<div class="gr-tip-item">
+                <div class="gr-tip-head"><span class="gr-dot" style="background:${p.color || '#4cc2ff'};box-shadow:0 0 8px ${p.color || '#4cc2ff'}"></span>${escapeHtml(parsed.name || p.name || '特征点')}</div>
+                ${parsed.latex ? `<div class="gr-tip-math">${renderMath(parsed.latex)}</div>` : ''}
+                ${note ? `<div class="gr-tip-note">${escapeHtml(note)}</div>` : ''}</div>`;
+        }).join('');
+        this.tooltip.innerHTML = `${items}<div class="gr-tip-xy"><span>x <b>${formatCoord(p0.x)}</b></span><span>y <b>${formatCoord(p0.y)}</b></span></div>`;
+        this.tooltip.style.display = 'block';
+        this.placeTip(this.x2s(p0.x), this.y2s(p0.y));
+    }
+
+    findTouchPoints(e) {
+        const rect = this.canvas.getBoundingClientRect();
+        const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
+        if (sx < 0 || sx > this.width || sy < 0 || sy > this.height) return null;
+        const candidates = this.getVisiblePoints().map(point => ({
+            point, x: this.x2s(point.x), y: this.y2s(point.y)
+        })).filter(p => p.x >= 0 && p.x <= this.width && p.y >= 0 && p.y <= this.height);
+        let nearest = null, distance = TOUCH_POINT_RADIUS;
+        for (const p of candidates) {
+            const d = Math.hypot(p.x - sx, p.y - sy);
+            if (d <= distance && (!nearest || d < distance)) {
+                nearest = p;
+                distance = d;
+            }
+        }
+        if (!nearest) return null;
+        // A key point and an intersection can occupy the same marker.
+        const coincident = candidates.filter(p => p !== nearest && Math.hypot(p.x - nearest.x, p.y - nearest.y) <= 1);
+        return [nearest.point, ...coincident.map(p => p.point)];
+    }
+
+    setTouchPointTip(points) {
+        this.selectedTouchPoints = points;
+        this.hoveredPoint = null; this.hoveredCurve = null;
+        this.canvas.classList.remove('is-pointer', 'is-cross');
+        this.readout.classList.remove('on');
+        if (points) this.showPointTip(points);
+        else this.tooltip.style.display = 'none';
+    }
+
     handleHover(e) {
         if (this.isDragging) return;
+        this.selectedTouchPoints = null;
         const rect = this.canvas.getBoundingClientRect();
         const sx = e.clientX - rect.left, sy = e.clientY - rect.top;
         const cls = this.canvas.classList;
@@ -725,18 +810,7 @@ export class InteractiveGrapher {
         if (near.length) {
             this.hoveredPoint = near; this.hoveredCurve = null;
             cls.add('is-pointer'); cls.remove('is-cross');
-            const p0 = near[0];
-            const items = near.map(p => {
-                const parsed = p.latex ? { name: p.name, latex: p.latex, note: p.note } : parseMathString(p.label);
-                const note = p.note || parsed.note;
-                return `<div class="gr-tip-item">
-                    <div class="gr-tip-head"><span class="gr-dot" style="background:${p.color || '#4cc2ff'};box-shadow:0 0 8px ${p.color || '#4cc2ff'}"></span>${escapeHtml(parsed.name || p.name || '特征点')}</div>
-                    ${parsed.latex ? `<div class="gr-tip-math">${renderMath(parsed.latex)}</div>` : ''}
-                    ${note ? `<div class="gr-tip-note">${escapeHtml(note)}</div>` : ''}</div>`;
-            }).join('');
-            this.tooltip.innerHTML = `${items}<div class="gr-tip-xy"><span>x <b>${formatCoord(p0.x)}</b></span><span>y <b>${formatCoord(p0.y)}</b></span></div>`;
-            this.tooltip.style.display = 'block';
-            this.placeTip(this.x2s(p0.x), this.y2s(p0.y));
+            this.showPointTip(near);
             this.requestRender();
             return;
         }
@@ -774,6 +848,12 @@ export class InteractiveGrapher {
     render(now) {
         const ctx = this.ctx;
         if (!this.width) return;
+        if (this.selectedTouchPoints) {
+            const point = this.selectedTouchPoints[0];
+            const px = this.x2s(point.x), py = this.y2s(point.y);
+            if (px < 0 || px > this.width || py < 0 || py > this.height) this.setTouchPointTip(null);
+            else this.placeTip(px, py);
+        }
         ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
         ctx.clearRect(0, 0, this.width, this.height);
 
@@ -1001,7 +1081,8 @@ export class InteractiveGrapher {
         pts.forEach(p => {
             const sx = this.x2s(p.x), sy = this.y2s(p.y);
             if (sx < -20 || sx > this.width + 20 || sy < -20 || sy > this.height + 20) return;
-            const hovered = this.hoveredPoint && this.hoveredPoint.some(h => Math.hypot(h.x - p.x, h.y - p.y) < 1e-5);
+            const highlighted = this.selectedTouchPoints || this.hoveredPoint;
+            const hovered = highlighted?.some(h => Math.hypot(h.x - p.x, h.y - p.y) < 1e-5);
             const r = hovered ? 6.5 : 5;
             const color = p.color || '#4cc2ff';
 
