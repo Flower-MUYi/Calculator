@@ -749,7 +749,7 @@ function explainDerivative(node, v, ce, steps) {
     }
 }
 
-export function solveDerivative({ targetExpr, variable, order, conditionExpr }, ce) {
+export function solveDerivative({ targetExpr, variable, order, conditionExpr, method }, ce) {
     const { expr: cleanExpr, inferredVar } = unwrapAST(targetExpr);
     const varName = variable || inferredVar || 'x';
     const numOrder = typeof order === 'number' ? Math.max(1, Math.min(order, 5)) : 1;
@@ -758,6 +758,14 @@ export function solveDerivative({ targetExpr, variable, order, conditionExpr }, 
     steps.push({ title: '确定求导目标函数', latex: `f(${varName}) = ${cleanMathLatex(ce.box(cleanExpr).toLatex())}` });
 
     let currentExpr = cleanExpr;
+    if (method === 'termwise') {
+        const polynomial = MC.polyFromAst(cleanExpr, varName);
+        if (polynomial) {
+            currentExpr = MC.polyToAst(polynomial, varName);
+            steps.push({ title: '先按分配律展开并合并同类项', latex: 'f(' + varName + ')=' + MC.polyLatex(polynomial, varName) });
+            steps.push({ title: '利用求导的线性性质逐项应用幂函数法则，常数项导数为零', latex: '(a' + varName + '^n)\' = na' + varName + '^{n-1},\\quad n\\ge 1' });
+        }
+    }
     for (let k = 1; k <= numOrder; k++) {
         const primeStr = "'".repeat(k);
         if (numOrder > 1) {
@@ -1142,6 +1150,10 @@ export function integrateByParts(uNode, dvNode, variable, ce, steps) {
     }
 
     const intRem = integrateNode(remIntegrand.json, variable, ce, steps);
+    if (steps && !isUnevaluatedIntegral(intRem)) {
+        steps.push({ title: '算出余下的积分，代回并保留括号前的负号',
+            latex: 'I=' + uvTerm.toLatex() + '-\\left(' + intRem.toLatex() + '\\right)' });
+    }
     const finalResult = ce.box(['Subtract', uvTerm.json, intRem.json]).simplify();
 
     return finalResult;
@@ -1502,7 +1514,7 @@ function integrateElementary(node, op, args, variable, ce) {
 }
 
 /** 通用 u-换元：枚举被积函数的内层子表达式 g，检验 f(x)/g'(x) 是否只依赖 u */
-function integrateBySubstitution(node, variable, ce) {
+function integrateBySubstitution(node, variable, ce, bounds) {
     const uName = variable === 'u' ? 'w' : 'u';
     const candidates = new Map();
     const collect = (n0) => {
@@ -1543,15 +1555,28 @@ function integrateBySubstitution(node, variable, ce) {
             }
             if (MC.containsSymbol(integrandU.json, variable)) continue;
 
-            const inner = integrateNode(integrandU.json, uName, ce, null);
+            const innerSteps = [];
+            const inner = integrateNode(integrandU.json, uName, ce, innerSteps);
             if (isUnevaluatedIntegral(inner)) continue;
             const back = ce.box(substituteVariable(inner.json, uName, g));
             const gLatex = cleanMathLatex(ce.box(g).toLatex());
+            const derivative = lin ? MC.fmt(lin.a) : differentiateNode(g, variable, ce, null).simplify().toLatex();
             const sub = [
-                { title: `选取内层函数作代换：令 u = ${gLatex}`, latex: `u = ${gLatex}, \\quad du = ${lin ? `${MC.fmt(lin.a)}\\,d${variable}` : `\\left(${cleanMathLatex(differentiateNode(g, variable, ce, null).simplify().toLatex())}\\right) d${variable}`}` },
-                { title: '换元后只含 u，化为关于 u 的积分', latex: `\\int ${cleanMathLatex(integrandU.toLatex())} \\, du = ${cleanMathLatex(inner.toLatex())}` },
-                { title: `回代 u = ${gLatex}`, latex: `${cleanMathLatex(back.toLatex())}` }
+                { title: '观察复合结构，选取内层函数并求微分', kind: 'method',
+                    latex: uName + '=' + gLatex + ',\\quad d' + uName + '=\\left(' + derivative + '\\right)\\,d' + variable },
+                { title: '将被积式和微分一起替换，消去原变量',
+                    latex: 'I=\\int ' + integrandU.toLatex() + '\\,d' + uName },
+                ...innerSteps,
+                { title: '先取一个原函数，再代回原变量',
+                    latex: 'F(' + variable + ')=\\left.' + inner.toLatex() + '\\right|_{' + uName + '=' + gLatex + '}=' + back.toLatex() }
             ];
+            if (bounds) {
+                const [start, end] = bounds.map(t => ce.box(g).subs({ [variable]: t }).evaluate().toLatex());
+                sub.splice(1, 0, {
+                    title: '按原上下限的顺序换限，再求原函数',
+                    latex: '\\int_{' + start + '}^{' + end + '}' + integrandU.toLatex() + '\\,d' + uName
+                });
+            }
             return { ast: back.json, sub };
         } catch (e) { /* 尝试下一个候选 */ }
     }
@@ -1835,6 +1860,38 @@ function plotLayersForIntegral(varName, integrandFn, primitiveFn) {
 /**
  * 积分求解器导出主入口 (支持不定积分、定积分与反常积分)
  */
+function selectedPrimitive(expr, x, method, ce, steps, bounds) {
+    _integrationDepth = 0;
+    if (method === 'numeric') return null;
+    if (method === 'substitution') {
+        const result = integrateBySubstitution(expr, x, ce, bounds);
+        if (!result) return null;
+        steps.push(...result.sub);
+        return ce.box(result.ast);
+    }
+    if (method !== 'parts') return integrateNode(expr, x, ce, steps);
+
+    const factors = expr?.[0] === 'Multiply' ? expr.slice(1) : [expr];
+    // 对数和反三角函数优先作为 u。否则优先降低多项式次数。
+    const priority = factor => {
+        if (['Ln', 'Arctan', 'Arcsin', 'Arccos'].includes(factor?.[0])) return 2;
+        const p = MC.polyFromAst(factor, x);
+        return p && MC.pDeg(p) > 0 ? 1 : 0;
+    };
+    const index = factors.findIndex(f => priority(f) === 2);
+    const uIndex = index >= 0 ? index : factors.findIndex(f => priority(f) === 1);
+    if (uIndex < 0) return null;
+    const u = factors[uIndex];
+    const rest = factors.filter((_, i) => i !== uIndex);
+    const dv = rest.length ? makeMultiply(rest, ce).json : 1;
+    steps.push({
+        title: index >= 0 ? '对数或反三角函数求导后可以化简，把它选作 u' : '把多项式选作 u，每求导一次就降低一次次数',
+        latex: '\\int u\\,dv=uv-\\int v\\,du', kind: 'method'
+    });
+    const result = integrateByParts(u, dv, x, ce, steps);
+    return isUnevaluatedIntegral(result) ? null : result;
+}
+
 export function solveIntegral({ targetExpr, variable, lower, upper, isDefinite, conditionExpr, method }, ce) {
     const { expr: cleanExpr, inferredVar } = unwrapAST(targetExpr);
     const varName = inferredVar || variable || 'x';
@@ -1842,11 +1899,18 @@ export function solveIntegral({ targetExpr, variable, lower, upper, isDefinite, 
     const integrandLatex = cleanMathLatex(ce.box(cleanExpr).toLatex());
     const integrandFn = buildMathFunction(cleanExpr, varName, ce);
 
+    function unavailable() {
+        const reason = method === 'parts' ? '未找到能化简余项的分部组合' : '未找到能消去原变量的有效代换';
+        steps.push({ title: reason + '，可改用自动选择', latex: integrandLatex, kind: 'warn' });
+        return formatOutput({ resultLatex: '\\text{' + reason + '}', steps,
+            plotData: { layers: plotLayersForIntegral(varName, integrandFn, null), points: [] } });
+    }
     // ---------- 不定积分 ----------
     if (!isDefinite) {
         steps.push({ title: '确定不定积分目标函数', latex: `\\int ${integrandLatex} \\, d${varName}` });
         _integrationDepth = 0;
-        const rawIntegral = integrateNode(cleanExpr, varName, ce, steps);
+        const rawIntegral = selectedPrimitive(cleanExpr, varName, method, ce, steps);
+        if (!rawIntegral) return unavailable();
 
         if (isUnevaluatedIntegral(rawIntegral)) {
             steps.push({ title: '未能找到初等原函数', latex: `\\int ${integrandLatex} \\, d${varName} \\text{ 无法用本引擎的初等方法表示}` });
@@ -1919,7 +1983,8 @@ export function solveIntegral({ targetExpr, variable, lower, upper, isDefinite, 
     // 符号路径
     let finalF = null, primitiveFn = null, symbolicVal = NaN, symbolicLatex = null;
     _integrationDepth = 0;
-    const rawIntegral = method === 'numeric' ? null : integrateNode(cleanExpr, varName, ce, steps);
+    const rawIntegral = selectedPrimitive(cleanExpr, varName, method, ce, steps, improper ? null : [lower, upper]);
+    if (!rawIntegral && method !== 'numeric') return unavailable();
     if (rawIntegral && !isUnevaluatedIntegral(rawIntegral)) {
         finalF = rawIntegral.simplify();
         primitiveFn = buildMathFunction(finalF.json, varName, ce);
@@ -1928,7 +1993,7 @@ export function solveIntegral({ targetExpr, variable, lower, upper, isDefinite, 
                 const fb = finalF.subs({ [varName]: upper }).evaluate();
                 const fa = finalF.subs({ [varName]: lower }).evaluate();
                 const dv = ce.box(['Subtract', fb.json, fa.json]).evaluate();
-                const v = dv.valueOf();
+                const v = toNumber(dv.json, ce);
                 if (typeof v === 'number' && isFinite(v)) { symbolicVal = v; symbolicLatex = cleanMathLatex(dv.toLatex()); }
             } catch (e) { }
             const substTex = (bound, boundNum) => {
@@ -2054,7 +2119,177 @@ function classifyIndeterminate(expr, varName, pt) {
     return null;
 }
 
-export function solveLimit({ targetExpr, variable, targetValue, conditionExpr, direction }, ce) {
+// 只在能确认局部解析性的表达式上作逐次求导与有限阶展开。
+function quotientLimit(expr, x, point, arrow, method, ce, steps, buildPlot) {
+    const show = ast => cleanMathLatex(ce.box(ast).toLatex());
+    const at = ast => ce.box(ast).subs({ [x]: point.ast }).evaluate().simplify().json;
+    const value = ast => toNumber(ast, ce);
+    const limit = '\\lim_{' + arrow + '}';
+    const fraction = (a, b) => '\\frac{' + a + '}{' + b + '}';
+    const fail = reason => {
+        steps.push({ title: reason + '，可改用自动选择', latex: limit + show(expr), kind: 'warn' });
+        return formatOutput({ resultLatex: '\\text{' + reason + '}', steps, plotData: buildPlot(null, 'unknown') });
+    };
+    const finish = (a, b) => {
+        const result = ce.box(['Divide', a, b]).evaluate().simplify();
+        const number = value(result.json);
+        if (!Number.isFinite(number)) return fail('无法确定有限商值');
+        steps.push({ title: '分母极限非零，按商的极限法则计算', latex: 'L=' + fraction(show(a), show(b)) + '=' + result.toLatex() });
+        return formatOutput({ resultLatex: withApprox(result.toLatex(), number), steps, plotData: buildPlot(number, 'finite') });
+    };
+    if (expr?.[0] !== 'Divide') return fail('请先把表达式化为商式');
+    let [, f, g] = expr;
+    steps.push({ title: '分别记下分子与分母', latex: 'f(' + x + ')=' + show(f) + ',\\quad g(' + x + ')=' + show(g) });
+    const finite = Number.isFinite(point.num);
+    const polynomial = node => MC.polyFromAst(node, x);
+    if (!finite) {
+        if (method !== 'hopital' || ![Infinity, -Infinity].includes(point.num)) return fail('此方法当前需要有限展开点');
+        if (point.num === Infinity && polynomial(g)?.length > 1 && f?.[0] === 'Ln' && f[1] === x) {
+            const dg = differentiateNode(g, x, ce, null).simplify().toLatex();
+            steps.push({ title: '分子和分母的绝对值都趋于无穷，分母为非常数多项式，其导数最终非零', latex: limit + fraction(show(f), show(g)) });
+            steps.push({ title: '应用洛必达法则，化成常数除以绝对值趋于无穷的多项式', latex: 'L=' + limit + fraction('1/' + x, dg) + '=' + limit + fraction('1', x + '(' + dg + ')') + '=0' });
+            return formatOutput({ resultLatex: '0', steps, plotData: buildPlot(0, 'finite') });
+        }
+        if (point.num === Infinity && g?.[0] === 'Power' && g[1] === 'ExponentialE' && g[2] === x && polynomial(f)?.length > 1 && polynomial(f).length <= 9) {
+            steps.push({ title: '分子分母绝对值均趋于无穷，指数函数的导数恒正', latex: '(e^{' + x + '})\'=e^{' + x + '}>0' });
+            const degree = MC.pDeg(polynomial(f));
+            for (let k = 1; k <= degree; k++) {
+                f = differentiateNode(f, x, ce, null).simplify().json;
+                steps.push({ title: '第 ' + k + ' 次用洛必达法则，分子次数降低一次', latex: 'L=' + limit + fraction(show(f), show(g)) });
+            }
+            steps.push({ title: '分子已为常数，分母趋于正无穷', latex: 'L=0' });
+            return formatOutput({ resultLatex: '0', steps, plotData: buildPlot(0, 'finite') });
+        }
+        for (let k = 1; k <= 8; k++) {
+            const p = polynomial(f), q = polynomial(g);
+            if (!p || !q || !MC.pDeg(q)) return fail('无法确认无穷远处的未定式');
+            if (MC.pDeg(p) === 0) {
+                steps.push({ title: '分子为常数，分母的绝对值趋于无穷', latex: 'L=0' });
+                return formatOutput({ resultLatex: '0', steps, plotData: buildPlot(0, 'finite') });
+            }
+            steps.push({ title: '分子分母都是非常数多项式，绝对值均趋于无穷，分母导数最终非零',
+                latex: limit + fraction(show(f), show(g)) + '\\quad (\\infty/\\infty)' });
+            f = differentiateNode(f, x, ce, null).simplify().json;
+            g = differentiateNode(g, x, ce, null).simplify().json;
+            steps.push({ title: '分别求导，第 ' + k + ' 次使用洛必达法则', latex: 'L=' + limit + fraction(show(f), show(g)) });
+            if (MC.pDeg(polynomial(g)) === 0 && MC.pDeg(polynomial(f)) === 0) return finish(f, g);
+        }
+        return fail('八次求导后仍未确定极限');
+    }
+    const analytic = node => {
+        if (typeof node === 'number' || node === x || node === 'Pi' || node === 'ExponentialE') return true;
+        if (!Array.isArray(node)) return false;
+        const [op, a, b] = node;
+        if (!node.slice(1).every(analytic)) return false;
+        if (['Add','Subtract','Negate','Multiply','Sin','Cos','Exp','Rational'].includes(op)) return true;
+        if (op === 'Power') return (Number.isInteger(b) && b >= 0) || value(at(a)) > 0;
+        if (op === 'Ln' || op === 'Sqrt') return value(at(a)) > 0;
+        if (op === 'Divide') return Number.isFinite(value(at(b))) && value(at(b)) !== 0;
+        if (op === 'Tan') return Math.abs(Math.cos(value(at(a)))) > 1e-12;
+        return false;
+    };
+    if (!analytic(f) || !analytic(g)) return fail('无法确认趋近点附近的可导条件');
+    if (at(f) !== 0 || at(g) !== 0) return fail('代入后不是零比零型');
+    steps.push({ title: '分子、分母分别代入，确认零比零型', latex: 'f(' + point.latex + ')=0,\\qquad g(' + point.latex + ')=0' });
+    const h = point.num === 0 ? x : '\\left(' + x + '-(' + point.latex + ')\\right)';
+    if (method === 'cancel') {
+        let p = polynomial(f), q = polynomial(g);
+        if (!p || !q) return fail('因式约分需要多项式分子与分母');
+        let count = 0;
+        while (MC.pDeg(p) > 0 && MC.pDeg(q) > 0) {
+            const a = MC.pDivMod(p, [-point.num, 1]), b = MC.pDivMod(q, [-point.num, 1]);
+            if (a.r.some(Boolean) || b.r.some(Boolean)) break;
+            p = a.q; q = b.q; count++;
+        }
+        if (!count || !MC.pEval(q, point.num)) return fail('约分后未得到可直接代入的商式');
+        const factor = h + '^{' + count + '}';
+        const P = MC.polyLatex(p, x), Q = MC.polyLatex(q, x);
+        steps.push({ title: '由因式定理提取共同的零因子', latex: 'L=' + limit + fraction(factor + '(' + P + ')', factor + '(' + Q + ')') });
+        steps.push({ title: '在去心邻域内公因子非零，可以约去', latex: x + '\\ne ' + point.latex + ',\\quad L=' + limit + fraction(P, Q) });
+        return finish(MC.numAst(MC.pEval(p, point.num)), MC.numAst(MC.pEval(q, point.num)));
+    }
+
+    // 用标准等价式直接处理乘除因子，绝不把和差拆成两个等价量。
+    if (method === 'equivalent' && point.num === 0) {
+        function standard(node) {
+            const [op, arg, exponent] = Array.isArray(node) ? node : [];
+            if (op === 'Multiply') {
+                const factors = node.slice(1).map(standard);
+                return factors.every(Boolean) ? ['Multiply', ...factors] : null;
+            }
+            if (op === 'Power' && Number.isInteger(exponent) && exponent > 0) {
+                const base = standard(arg);
+                return base && ['Power', base, exponent];
+            }
+            if ((op === 'Sin' || op === 'Tan') && at(arg) === 0) return arg;
+            if (op === 'Ln' && at(arg) === 1) return ce.box(['Subtract', arg, 1]).simplify().json;
+            if (op === 'Add' && node.length === 3) {
+                const other = node.slice(1).find(n => Array.isArray(n));
+                if (node.includes(-1) && other?.[0] === 'Power' && other[1] === 'ExponentialE' && at(other[2]) === 0) return other[2];
+                if (node.includes(1) && other?.[0] === 'Negate' && other[1]?.[0] === 'Cos' && at(other[1][1]) === 0) {
+                    return ['Divide', ['Power', other[1][1], 2], 2];
+                }
+            }
+            return polynomial(node) ? node : null;
+        }
+        const a = standard(f), b = standard(g);
+        const p = a && polynomial(a), q = b && polynomial(b);
+        if (p && q) {
+            const order = q.findIndex(c => c !== 0);
+            const first = p.findIndex(c => c !== 0);
+            if (order > 0 && first >= order) {
+                steps.push({ title: '使用标准等价无穷小，只替换乘除因子或整体，不拆开有抵消的差式',
+                    latex: show(f) + '\\sim ' + show(a) + ',\\qquad ' + show(g) + '\\sim ' + show(b), kind: 'method' });
+                steps.push({ title: '在去心邻域内同除以分母的最低次幂，然后代入',
+                    latex: 'L=' + limit + fraction(show(a), show(b)) + '=' + limit + fraction(MC.polyLatex(p.slice(order), x), MC.polyLatex(q.slice(order), x)) });
+                return finish(MC.numAst(p[order] ?? 0), MC.numAst(q[order]));
+            }
+        }
+    }
+    const derive = node => differentiateNode(node, x, ce, null).simplify().json;
+    // 分子和分母同时展开到分母首个非零项。低阶差发生抵消时必须继续求导。
+    let df = f, dg = g, factorial = 1;
+    const evaluations = [];
+    for (let k = 1; k <= 6; k++) {
+        df = derive(df); dg = derive(dg);
+        factorial *= k;
+        const a = at(df), b = at(dg);
+        if (![a, b].every(n => Number.isFinite(value(n)))) return fail('无法求出该阶导数在趋近点的值');
+        const values = 'f^{(' + k + ')}(' + point.latex + ')=' + show(a) + ',\\quad g^{(' + k + ')}(' + point.latex + ')=' + show(b);
+        evaluations.push(values);
+        if (method === 'hopital') {
+            steps.push({ title: '第 ' + k + ' 次分别求导，检查导数之商', latex: limit + fraction(show(df), show(dg)) + ',\\qquad ' + values });
+        }
+        if (b === 0 && a === 0) continue;
+        if (b === 0) return fail('分母消失阶数更高，需进一步分析左右极限');
+        if (value(b) === 0) return fail('无法确认分母的首项系数非零');
+        if (method === 'hopital') {
+            steps.push({ title: '分母的首个非零阶导数在该点附近保持同号，逐阶回推可知各阶分母导数在去心邻域非零，故可逐次使用洛必达法则',
+                latex: 'L=' + limit + fraction(show(df), show(dg)) });
+            return finish(a, b);
+        }
+        const power = k === 1 ? h : h + '^{' + k + '}';
+        const term = coefficient => show(ce.box(['Multiply', ['Divide', coefficient, factorial], ['Power', point.num === 0 ? x : ['Subtract', x, point.ast], k]]).simplify().json);
+        if (method === 'equivalent') {
+            if (a === 0) return fail('分子是更高阶无穷小，请用泰勒展开比较阶数');
+            steps.push({ title: '求出两者的首个非零阶导数，确定各自的等价主项', latex: evaluations.join('\\quad ') });
+            steps.push({ title: '对分子、分母整体作等价替换，保留加减抵消后的首项',
+                latex: show(f) + '\\sim ' + term(a) + ',\\qquad ' + show(g) + '\\sim ' + term(b) });
+            steps.push({ title: '等价因子的比值趋于一，约去共同的无穷小因子', latex: 'L=' + limit + fraction(term(a), term(b)) });
+        } else {
+            steps.push({ title: '在趋近点逐阶求导，展开到分母首个非零项', latex: '\\begin{aligned}' + evaluations.join('\\\\') + '\\end{aligned}' });
+            const remainder = 'o(' + power + ')';
+            steps.push({ title: '用带佩亚诺余项的泰勒公式，保留到第 ' + k + ' 阶',
+                latex: '\\begin{aligned}f(' + x + ')&=' + term(a) + '+' + remainder + '\\\\g(' + x + ')&=' + term(b) + '+' + remainder + '\\end{aligned}' });
+            steps.push({ title: '分子分母同除以对应的幂，余项变为趋于零的量',
+                latex: 'L=' + limit + fraction(fraction(show(a), factorial) + '+o(1)', fraction(show(b), factorial) + '+o(1)') });
+        }
+        return finish(a, b);
+    }
+    return fail('六阶以内未找到分母的非零主项');
+}
+
+export function solveLimit({ targetExpr, variable, targetValue, conditionExpr, direction, method }, ce) {
     const { expr: cleanExpr, inferredVar } = unwrapAST(targetExpr);
     const varName = inferredVar || variable || 'x';
     const steps = [];
@@ -2081,6 +2316,10 @@ export function solveLimit({ targetExpr, variable, targetValue, conditionExpr, d
         return { layers, points };
     };
 
+    if (['hopital', 'taylor', 'equivalent', 'cancel'].includes(method)) {
+        return quotientLimit(cleanExpr, varName, pt, arrow, method, ce, steps, buildPlot);
+    }
+
     // 1) 直接代入（连续点）
     if (isFinite(pt.num) && side === 'both') {
         try {
@@ -2096,32 +2335,19 @@ export function solveLimit({ targetExpr, variable, targetValue, conditionExpr, d
 
     // 2) 未定式判别与洛必达
     const form = classifyIndeterminate(cleanExpr, varName, pt.num);
+    if (cleanExpr?.[0] === 'Divide') {
+        const trial = [...steps];
+        try {
+            const proof = quotientLimit(cleanExpr, varName, pt, arrow, 'hopital', ce, trial, buildPlot);
+            if (!proof.resultLatex.includes('\\text{')) return proof;
+        } catch { /* 未能验证解析条件，继续使用原有数值路径 */ }
+    }
     if (form) {
-        steps.push({ title: `代入发现为 ${form.name} 型未定式`, latex: `\\lim_{${arrow}} \\left(${exprLatex}\\right) \\;\\to\\; ${form.latex}` });
+        steps.push({ title: `邻近取样提示可能是 ${form.name} 型未定式`, latex: `\\lim_{${arrow}} \\left(${exprLatex}\\right) \\;\\to\\; ${form.latex}` });
     }
 
-    let curExpr = cleanExpr;
-    let hopital = 0;
-    if (form && (form.name === '0/0' || form.name === '∞/∞')) {
-        while (hopital < 5 && Array.isArray(curExpr) && curExpr[0] === 'Divide') {
-            const [, num, den] = curExpr;
-            const still = classifyIndeterminate(curExpr, varName, pt.num);
-            if (!still || !(still.name === '0/0' || still.name === '∞/∞')) break;
-            hopital++;
-            steps.push({
-                title: hopital === 1 ? `应用洛必达法则（${still.name} 型）` : `仍为 ${still.name} 型，第 ${hopital} 次应用洛必达法则`,
-                latex: `\\lim_{${arrow}} \\frac{${cleanMathLatex(ce.box(num).toLatex())}}{${cleanMathLatex(ce.box(den).toLatex())}} = \\lim_{${arrow}} \\frac{\\left(${cleanMathLatex(ce.box(num).toLatex())}\\right)'}{\\left(${cleanMathLatex(ce.box(den).toLatex())}\\right)'}`
-            });
-            const dNum = differentiateNode(num, varName, ce, null).simplify();
-            const dDen = differentiateNode(den, varName, ce, null).simplify();
-            const ratio = ce.box(['Divide', dNum.json, dDen.json]).simplify();
-            curExpr = ratio.json;
-            steps.push({ title: '分别求导并化简', latex: `\\lim_{${arrow}} ${cleanMathLatex(ratio.toLatex())}` });
-        }
-    } else if (form && form.name === '0·∞' && Array.isArray(cleanExpr) && cleanExpr[0] === 'Multiply' && cleanExpr.length === 3) {
+    if (form && form.name === '0·∞' && Array.isArray(cleanExpr) && cleanExpr[0] === 'Multiply' && cleanExpr.length === 3) {
         steps.push({ title: '化乘积为商：f·g = f / (1/g)，转化为 0/0 或 ∞/∞ 型', latex: `f \\cdot g = \\frac{f}{1/g}` });
-    } else if (form && form.name === '∞-∞') {
-        steps.push({ title: '通分或有理化，将差式化为商再判断', latex: `f - g = \\frac{1}{g^{-1}} - \\frac{1}{f^{-1}}` });
     } else if (form && ['1^∞', '0^0', '∞^0'].includes(form.name)) {
         steps.push({ title: '取对数化为乘积型：f^g = e^{g\\ln f}', latex: `\\lim f^{g} = \\exp\\left(\\lim g \\ln f\\right)` });
     }
@@ -2129,37 +2355,16 @@ export function solveLimit({ targetExpr, variable, targetValue, conditionExpr, d
     // 3) 数值外推（对原式）作为判定依据
     const nl = MC.numericLimit(fn, pt.num, side);
 
-    // 若洛必达后得到可直接计算的表达式，尝试精确值
-    let exactTex = null, exactNum = NaN;
-    if (hopital > 0) {
-        try {
-            const sub = isFinite(pt.num)
-                ? ce.box(curExpr).subs({ [varName]: pt.ast }).evaluate()
-                : ce.box(curExpr).evaluate();
-            const sv = sub.valueOf();
-            if (typeof sv === 'number' && isFinite(sv)) { exactNum = sv; exactTex = cleanMathLatex(sub.toLatex()); }
-        } catch (e) { }
-    }
-
     const sideNote = side === '+' ? '（右极限）' : side === '-' ? '（左极限）' : '';
     if (nl.kind === 'finite') {
         const v = nl.value;
-        let latex, titleNote;
-        if (exactTex && Math.abs(exactNum - v) <= 1e-5 * (1 + Math.abs(v))) {
-            latex = exactTex; titleNote = '代入化简后的表达式求得极限';
-        } else {
-            const d = MC.describeNumber(v);
-            latex = d.exact ? d.latex : `\\approx ${d.latex}`;
-            titleNote = d.exact ? '数值外推（Richardson）并识别精确值' : '数值外推得到近似值';
-        }
-        if (hopital > 0 && exactTex && Math.abs(exactNum - v) <= 1e-5 * (1 + Math.abs(v))) {
-            steps.push({ title: `化简后函数连续，直接代入 ${varName} → ${pt.latex}`, latex: `\\lim_{${arrow}} ${cleanMathLatex(ce.box(curExpr).toLatex())} = ${exactTex}` });
-        }
+        const latex = '\\approx ' + MC.fmt(v);
+        const titleNote = '由原式数值外推估计极限';
         if (nl.left && nl.right && side === 'both') {
-            steps.push({ kind: 'check', title: '数值验证：左极限与右极限一致', latex: `\\lim_{${varName}\\to ${pt.latex}^-} = ${MC.describeNumber(nl.left.value).latex}, \\quad \\lim_{${varName}\\to ${pt.latex}^+} = ${MC.describeNumber(nl.right.value).latex}` });
+            steps.push({ kind: 'check', title: '左右两侧的数值估计在计算精度内一致', latex: `\\lim_{${varName}\\to ${pt.latex}^-} = ${MC.describeNumber(nl.left.value).latex}, \\quad \\lim_{${varName}\\to ${pt.latex}^+} = ${MC.describeNumber(nl.right.value).latex}` });
         }
-        steps.push({ title: `${titleNote}${sideNote}`, latex: `\\lim_{${arrow}} \\left(${exprLatex}\\right) = ${latex}` });
-        return formatOutput({ resultLatex: withApprox(latex, v), steps, plotData: buildPlot(v, 'finite') });
+        steps.push({ title: `${titleNote}${sideNote}`, latex: `\\lim_{${arrow}} \\left(${exprLatex}\\right) ${latex}` });
+        return formatOutput({ resultLatex: latex, steps, plotData: buildPlot(v, 'finite') });
     }
     if (nl.kind === 'inf') {
         const tex = nl.value > 0 ? '+\\infty' : '-\\infty';
@@ -2989,7 +3194,7 @@ export const solveFirstOrderODE = solveODE;
 // 6.5 求和 / 求积
 // ==========================================
 
-export function solveSeries({ kind, body, variable, lower, upper }, ce) {
+export function solveSeries({ kind, body, variable, lower, upper, method }, ce) {
     const { expr: cleanBody } = unwrapAST(body);
     const v = variable || 'n';
     const L = toNumber(lower, ce), U = toNumber(upper, ce);
@@ -3010,6 +3215,18 @@ export function solveSeries({ kind, body, variable, lower, upper }, ce) {
         if (n === 0) {
             steps.push({ title: '下限大于上限，按空和或空积的约定计算', latex: isProd ? '\\prod_{\\varnothing}=1' : '\\sum_{\\varnothing}=0' });
             return formatOutput({ resultLatex: isProd ? '1' : '0', steps, plotData: null });
+        }
+        if (!isProd && method === 'pair' && MC.polyFromAst(cleanBody, v)?.length === 2) {
+            const first = ce.box(cleanBody).subs({ [v]: L }).evaluate().json;
+            const last = ce.box(cleanBody).subs({ [v]: U }).evaluate().json;
+            const sum = ce.box(['Add', first, last]).evaluate();
+            const count = ce.box(['Add', ['Subtract', U, L], 1]).evaluate();
+            const result = ce.box(['Divide', ['Multiply', count.json, sum.json], 2]).evaluate().toLatex();
+            steps.push({ title: '通项是一次式，数列为等差数列，先确定项数', latex: 'N=' + U + '-(' + L + ')+1=' + count.toLatex() });
+            steps.push({ title: '将同一数列倒序再写一遍，每列的和都等于首项加末项',
+                latex: 'a_{' + L + '+k}+a_{' + U + '-k}=(' + ce.box(first).toLatex() + ')+(' + ce.box(last).toLatex() + ')=' + sum.toLatex() });
+            steps.push({ title: '两行合计是原和的两倍，最后除以二', latex: '2S=' + count.toLatex() + '\\cdot(' + sum.toLatex() + '),\\qquad S=' + result });
+            return formatOutput({ resultLatex: result, steps, plotData: null });
         }
         if (n > 2e6) return formatOutput({ resultLatex: '\\text{项数过多}', steps, plotData: null });
         const first = [], op = isProd ? ' \\cdot ' : ' + ';

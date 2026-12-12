@@ -134,7 +134,7 @@ export function routeCalculation(ast, rawCE, method = 'auto') {
                 const targetExpr = operands[0];
                 const variable = typeof operands[1] === 'string' ? operands[1] : 'x';
                 const order = typeof operands[2] === 'number' ? operands[2] : (typeof operands[1] === 'number' ? operands[1] : 1);
-                return typed('求导', () => solveDerivative({ targetExpr, variable, order, conditionExpr }, ce));
+                return typed('求导', () => solveDerivative({ targetExpr, variable, order, conditionExpr, method }, ce));
             }
 
             case 'Integrate': {
@@ -185,7 +185,7 @@ export function routeCalculation(ast, rawCE, method = 'auto') {
                     if (typeof operands[2] === 'string' && operands[2].length === 1 && /[a-z]/i.test(operands[2])) { variable = operands[2]; dirNode = operands[3]; }
                 }
                 const { point, direction } = extractLimitPoint(pointNode, dirNode);
-                return typed('极限', () => solveLimit({ targetExpr, variable, targetValue: point, direction, conditionExpr }, ce));
+                return typed('极限', () => solveLimit({ targetExpr, variable, targetValue: point, direction, conditionExpr, method }, ce));
             }
 
             case 'Sum':
@@ -202,7 +202,7 @@ export function routeCalculation(ast, rawCE, method = 'auto') {
                     if (!isNothing(operands[2])) lower = operands[2];
                     if (!isNothing(operands[3])) upper = operands[3];
                 }
-                return typed((operator === 'Product' ? '连乘' : '求和 / 级数'), () => solveSeries({ kind: operator, body, variable, lower, upper }, ce));
+                return typed((operator === 'Product' ? '连乘' : '求和 / 级数'), () => solveSeries({ kind: operator, body, variable, lower, upper, method }, ce));
             }
 
             case 'Less':

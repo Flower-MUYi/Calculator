@@ -731,6 +731,14 @@
             { label: '三阶行列式', latex: '\\begin{vmatrix}1&2&3\\\\0&4&5\\\\1&0&6\\end{vmatrix}' },
             { label: '矩阵乘法', latex: '\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}\\begin{pmatrix}0&1\\\\1&0\\end{pmatrix}' },
             { label: '矩阵求逆', latex: '\\begin{pmatrix}2&1\\\\1&2\\end{pmatrix}^{-1}' },
+            { label: '换元积分', method: 'substitution', latex: '\\int 2x\\cos(x^2)\\,dx' },
+            { label: '分部积分', method: 'parts', latex: '\\int_0^1 x e^x\\,dx' },
+            { label: '洛必达极限', method: 'hopital', latex: '\\lim_{x\\to0}\\frac{1-\\cos x}{x^2}' },
+            { label: '等价无穷小极限', method: 'equivalent', latex: '\\lim_{x\\to0}\\frac{\\ln(1+x)}{\\sin x}' },
+            { label: '泰勒极限', method: 'taylor', latex: '\\lim_{x\\to0}\\frac{e^x-1-x}{x^2}' },
+            { label: '约分极限', method: 'cancel', latex: '\\lim_{x\\to1}\\frac{x^2-1}{x-1}' },
+            { label: '多项式求导', method: 'termwise', latex: '\\frac{d}{dx}\\left((x+1)(x^2-3)\\right)' },
+            { label: '等差求和', method: 'pair', latex: '\\sum_{n=1}^{20}(3n+1)' },
             { label: '矩阵总览', latex: '\\begin{pmatrix}2&1&0\\\\1&3&1\\\\0&1&2\\end{pmatrix}' }
         ];
 
@@ -778,7 +786,7 @@
         const topicFor = label => {
             if (/矩阵|行列式/.test(label)) return '矩阵';
             if (/微分方程|二阶方程/.test(label)) return '微分方程';
-            return /积分|求导|极限|级数|面积/.test(label) ? '微积分' : '代数';
+            return /积分|求导|极限|级数|面积|求和/.test(label) ? '微积分' : '代数';
         };
         for (const topic of topics) {
             const tab = document.createElement('button');
@@ -800,8 +808,8 @@
             b.innerHTML = `${escapeHtml(ex.label)}　${katexHTML(ex.latex)}`;
             b.addEventListener('click', () => {
                 mathInput.value = ex.latex;
-                $('method').value = 'auto';
                 updateAST();
+                $('method').value = ex.method ?? 'auto';
                 runCalculation();
                 if (!mobileLayout.matches) mathInput.focus();
             });
@@ -919,8 +927,21 @@
                 if (rows.every(row => row.length === rows.length + 1 && row.slice(1).every(Number.isFinite))) {
                     options.rowInverse = '增广矩阵消元';
                 }
-            } else if (op === 'Integrate' && (ast.length >= 4 || (Array.isArray(right) && right.length >= 4))) {
-                options.numeric = '数值积分';
+            } else if (['D', 'Derivative'].includes(op) && typeof right === 'string' && MC.polyFromAst(left, right)) {
+                options.termwise = '展开后逐项求导';
+            } else if (op === 'Sum' && right?.[0] === 'Limits' && Number.isSafeInteger(right[2]) &&
+                Number.isSafeInteger(right[3]) && right[3] >= right[2] && MC.polyFromAst(left, right[1])?.length === 2) {
+                options.pair = '倒序相加法';
+            } else if (op === 'Integrate') {
+                options.substitution = '换元法';
+                options.parts = '分部积分法';
+                const bounds = Array.isArray(right) ? right.slice(2, 4) : ast.slice(3, 5);
+                if (bounds.length === 2 && bounds.every(v => !isNothing(v))) options.numeric = '数值积分';
+            } else if (op === 'Limit') {
+                options.hopital = '洛必达法则';
+                options.equivalent = '等价无穷小';
+                options.taylor = '泰勒展开';
+                options.cancel = '因式约分';
             } else if (op === 'Determinant' && left?.[0] === 'Matrix' ||
                 op === 'Matrix' && String(right?.str ?? right).includes('|')) {
                 const rows = (op === 'Matrix' ? left : left[1]).slice(1);
