@@ -1,3 +1,4 @@
+import { specialIntegral } from './special.js';
 import { structuredPrimitive } from './primitives.js';
 // solvers.js —— 现代全功能微积分、代数与微分方程分步推导引擎
 import * as MC from './mathcore.js';
@@ -115,7 +116,6 @@ export function tidyLatex(str) {
     let t = str;
     for (let i = 0; i < 2; i++) {
         t = t
-            .replace(/\^\{1\}(?![0-9.])/g, '')
             .replace(/(?<![0-9.\w\\{^_])1\s*(?:\\cdot\s*)?(?=(?:[a-zA-Z]\b|\\(?:sin|cos|tan|cot|sec|csc|ln|log|pi|exp|sqrt|frac|arctan|arcsin|arccos|mathrm)))/g, '')
             .replace(/\\frac\{-([^{}]+)\}\{([^{}]+)\}/g, '-\\frac{$1}{$2}')
             .replace(/\s*\+\s*0(?=\s*(?:$|[+\-=,;)\]}&]|\\(?:quad|qquad|right|end)\b|\\\\))/g, '')
@@ -403,6 +403,42 @@ export function checkValueDomain(constraints, val, variable, ce) {
  * 编译高性能快速数学函数 (原生 JS 函数，避免渲染循环中 subs/evaluate 导致卡顿)
  */
 // 相位导数给出视口内的角频率上界，复合乘积按和频估计。
+// 逐层应用乘积法则与链式法则，分别估计相位的幅度和变化率。
+function phaseBounds(node,x) {
+    if (node===x) return r=>[r,1];
+    if (!Array.isArray(node)) {
+        const c=constValue(node);
+        return Number.isFinite(c) ? ()=>[Math.abs(c),0] : null;
+    }
+    const [op,...args]=node;
+    const children=args.map(a=>phaseBounds(a,x));
+    if (children.some(v=>!v)) return null;
+    if (op==='Sin'||op==='Cos') return r=>[1,children[0](r)[1]];
+    if (op==='Negate') return children[0];
+    if (op==='Add'||op==='Subtract') return r=>children.reduce(([a,b],child)=>{
+        const [u,v]=child(r); return [a+u,b+v];
+    },[0,0]);
+    if (op==='Multiply') return r=>children.reduce(([a,b],child)=>{
+        const [u,v]=child(r); return [a*u,a*v+b*u];
+    },[1,0]);
+    if (op==='Power' && Number.isInteger(args[1]) && args[1]>0) return r=>{
+        const [a,d]=children[0](r),n=args[1];
+        return [a**n,n*a**(n-1)*d];
+    };
+    return null;
+}
+
+function nestedWave(node,x) {
+    const phase=node[1];
+    const factors=phase?.[0]==='Multiply'?phase.slice(1):[phase];
+    const inner=factors.find(f=>['Sin','Cos'].includes(f?.[0]));
+    if (!inner) return null;
+    const linear=linearArg(inner[1],x);
+    const amplitude=factors.filter(f=>f!==inner).reduce((v,f)=>v*constValue(f),1);
+    if (!linear || !amplitude || !Number.isFinite(amplitude)) return null;
+    return {amplitude,a:linear.a,b:linear.b+(inner[0]==='Cos'?Math.PI/2:0),cosine:node[0]==='Cos'};
+}
+
 function frequencyBound(node, x) {
     if (!Array.isArray(node)) return null;
     const [op,arg,exponent]=node;
@@ -414,6 +450,10 @@ function frequencyBound(node, x) {
         }
     }
     const children=node.slice(1).map(a=>frequencyBound(a,x)).filter(Boolean);
+    if (['Sin','Cos','Tan'].includes(op)) {
+        const bounds=phaseBounds(arg,x);
+        if (bounds) return r=>Math.max(bounds(r)[1],...children.map(c=>c(r)));
+    }
     if (!children.length) return null;
     const factor=op==='Power' && Number.isInteger(exponent) ? Math.max(1,Math.abs(exponent)) : 1;
     return radius=>factor*children.reduce((sum,f)=>sum+f(radius),0);
@@ -425,6 +465,7 @@ export function buildMathFunction(ast, variable, ce) {
         const fn=MC.compileAST(ast,variable);
         fn.frequencyBound=frequencyBound(ast,variable);
         if (ast?.[0]==='Sin' || ast?.[0]==='Cos') {
+            fn.nested=nestedWave(ast,variable);
             const phase=linearArg(ast[1],variable);
             if (phase?.a) fn.wave={...phase,cosine:ast[0]==='Cos'};
             if (ast[1]?.[0]==='Divide' && ast[1][2]===variable && Number.isFinite(ast[1][1]) && ast[1][1]!==0) {
@@ -1872,12 +1913,11 @@ export function verifyAntiderivative(f, F) {
 }
 
 /** 奇点性质：|f| ~ ε^{-α}。α ≥ 1 时发散 */
-function classifySingularity(f, x0) {
-    const at = (e) => Math.max(Math.abs(f(x0 + e)), Math.abs(f(x0 - e)));
-    const a = at(1e-4), b = at(1e-6);
-    if (!isFinite(a) || !isFinite(b) || b < 1e3) return { divergent: false, alpha: 0 };
-    const alpha = Math.log(b / a) / Math.log(100);
-    return { divergent: alpha >= 0.97, alpha };
+function estimateSingularity(f, x0) {
+    // 仅供选择数值路径，不将两个采样值当作渐近等价的证明。
+    const at = e => Math.max(...[f(x0+e),f(x0-e)].filter(Number.isFinite).map(Math.abs));
+    const a=at(1e-4), b=at(1e-6);
+    return a>0 && b>0 ? Math.log(b/a)/Math.log(100) : NaN;
 }
 
 function plotLayersForIntegral(varName, integrandFn, primitiveFn) {
@@ -2038,6 +2078,12 @@ export function solveIntegral({ targetExpr, variable, lower, upper, isDefinite, 
     const integrandLatex = cleanMathLatex(ce.box(cleanExpr).toLatex());
     const integrandFn = buildMathFunction(cleanExpr, varName, ce);
 
+    function special(interval) {
+        const value=specialIntegral(cleanExpr,varName,ce,steps,interval,method);
+        if (!value && method!=='special') return null;
+        return formatOutput({resultLatex:value || '\\text{未匹配特殊函数公式，请改用自动选择}',steps,
+            plotData:{layers:plotLayersForIntegral(varName,integrandFn,null),points:[]}});
+    }
     function unavailable() {
         const reason = method === 'coefficients' ? '需要多项式、指数与正弦或余弦的乘积（整数系数、线性相位）' :
             method === 'reduction' ? '需要二次式的倒数幂或多项式除以二次根式' :
@@ -2051,6 +2097,8 @@ export function solveIntegral({ targetExpr, variable, lower, upper, isDefinite, 
     if (!isDefinite) {
         steps.push({ title: '确定不定积分目标函数', latex: `\\int ${integrandLatex} \\, d${varName}` });
         _integrationDepth = 0;
+        const known=special();
+        if (known) return known;
         const rawIntegral = selectedPrimitive(cleanExpr, varName, method, ce, steps);
         if (!rawIntegral) return unavailable();
 
@@ -2099,6 +2147,12 @@ export function solveIntegral({ targetExpr, variable, lower, upper, isDefinite, 
     const lo = Math.min(L, U), hi = Math.max(L, U);
     const improperInf = !isFinite(L) || !isFinite(U);
 
+    const known=special({lo,hi,left:L<=U?lower:upper,right:L<=U?upper:lower,reverse:L>U});
+    if (known) return known;
+    if (improperInf && !MC.ratFromAst(cleanExpr,varName)) {
+        steps.push({title:'尚未证明尾部收敛，有限截断值不足以判定反常积分',kind:'warn',latex:integrandLatex});
+        return formatOutput({resultLatex:'\\text{敛散性尚未确定}',steps,plotData:{layers:plotLayersForIntegral(varName,integrandFn,null),points:[]}});
+    }
     // 奇点扫描
     let singular = [];
     if (isFinite(lo) && isFinite(hi) && hi > lo) {
@@ -2117,17 +2171,13 @@ export function solveIntegral({ targetExpr, variable, lower, upper, isDefinite, 
         [lo, hi].forEach(e => { if (!isFinite(integrandFn(e)) && !singular.some(p => Math.abs(p - e) < 1e-6)) { const near = Math.abs(integrandFn(e + (e === lo ? 1 : -1) * 1e-7)); if (near > 1e5) singular.push(e); } });
     }
     for (const p of singular) {
-        const cls = classifySingularity(integrandFn, p);
-        if (cls.divergent) {
-            steps.push({ title: '⚠️ 奇点分析：被积函数在区间内无界', latex: `\\text{在 } ${varName} = ${MC.fmt(p)} \\text{ 处，} |f| \\sim \\varepsilon^{-${cls.alpha.toFixed(2)}}` });
-            steps.push({ title: '反常积分敛散性判定（p 判别法：指数 ≥ 1 发散）', latex: `\\int_{${lowTex}}^{${upTex}} ${integrandLatex} \\, d${varName} \\text{ 发散}` });
-            return formatOutput({
-                resultLatex: `\\text{积分发散 (在 } ${varName} = ${MC.fmt(p)} \\text{ 处存在不可积奇点)}`,
-                steps,
-                plotData: { layers: plotLayersForIntegral(varName, integrandFn, null), points: [] }
-            });
+        const alpha=estimateSingularity(integrandFn,p);
+        steps.push({title:'局部采样只估计增长速度，不能单独证明收敛或发散',kind:'warn',
+            latex:varName+'\\to '+MC.fmt(p)+(Number.isFinite(alpha)?',\\quad \\widehat{\\alpha}\\approx '+alpha.toFixed(3):'')});
+        if (!Number.isFinite(alpha) || alpha>=.95) {
+            return formatOutput({resultLatex:'\\text{奇点附近敛散性尚未确定}',steps,
+                plotData:{layers:plotLayersForIntegral(varName,integrandFn,null),points:[]}});
         }
-        steps.push({ title: '奇点分析：瑕点处增长较慢，反常积分收敛', latex: `\\text{在 } ${varName} = ${MC.fmt(p)} \\text{ 处，} |f| \\sim \\varepsilon^{-${cls.alpha.toFixed(2)}} \\;(\\alpha<1)` });
     }
     const improper = improperInf || singular.length > 0;
 
@@ -2187,7 +2237,9 @@ export function solveIntegral({ targetExpr, variable, lower, upper, isDefinite, 
     let finalVal = numericVal, finalLatex, exact = false;
 
     const agree = isFinite(symbolicVal) && Math.abs(symbolicVal - numericVal) <= 1e-6 * (1 + Math.abs(numericVal));
-    if (method === 'numeric' && Number.isFinite(numericVal)) {
+    if (singular.length && Number.isFinite(numericVal)) {
+        finalLatex='\\approx '+Number(numericVal.toPrecision(8))+'\\quad\\text{仅数值估计，收敛性未证明}';
+    } else if (method === 'numeric' && Number.isFinite(numericVal)) {
         finalLatex = '\\approx ' + Number(numericVal.toPrecision(12));
         steps.push({ title: '按积分方向汇总加权采样值', latex: 'I ' + finalLatex });
     } else if (agree && !improper && symbolicLatex) {
@@ -2645,7 +2697,20 @@ export function solveEquation({ lhs, rhs, variable, conditionExpr, method }, ce)
         cL[0]!==cR[0] && JSON.stringify(cL[1])===JSON.stringify(cR[1]) && linearArg(cL[1],variable);
     let periodicSolution;
     const wave=cR===0 ? fL.wave : cL===0 ? fR.wave : null;
-    if (wave && !conditionExpr) {
+    const nested=fL.nested;
+    if (nested && fR.nested && cL[0]!==cR[0] && JSON.stringify(cL[1])===JSON.stringify(cR[1]) && !conditionExpr) {
+        const u=ce.box(cL[1]).toLatex();
+        const A=MC.fmt(nested.amplitude);
+        steps.push({title:'作差并用辅助角公式，先解外层相位',
+            latex:'\\sin\\left('+u+'-\\pi/4\\right)=0,\\quad '+u+'=\\pi/4+k\\pi'});
+        steps.push({title:'内层余弦改写为移相正弦，利用值域限制整数',
+            latex:'r_k=\\frac{\\pi/4+k\\pi}{'+A+'},\\quad |r_k|\\le1,\\quad k\\in\\mathbb Z'});
+        const inner=(cL[1][0]==='Multiply'?cL[1].slice(1):[cL[1]]).find(v=>['Sin','Cos'].includes(v?.[0]));
+        const b=linearArg(inner[1],variable).b;
+        const shift=(b?'-('+MC.fmt(b)+')':'')+(inner[0]==='Cos'?'-\\pi/2':'');
+        steps.push({title:'合并反正弦的两支，保留全部周期',latex:'\\sin v=r_k\\iff v=n\\pi+(-1)^n\\arcsin r_k'});
+        periodicSolution=variable+'=\\frac{n\\pi+(-1)^n\\arcsin r_k'+shift+'}{'+MC.fmt(nested.a)+'},\\quad n,k\\in\\mathbb Z,\\ |r_k|\\le1';
+    } else if (wave && !conditionExpr) {
         const phase=ce.box((cR===0?cL:cR)[1]).toLatex();
         const rhs=(wave.cosine?'\\frac{\\pi}{2}+':'')+'k\\pi';
         steps.push({title:'利用三角函数的全部零点列出相位条件',latex:phase+'='+rhs+',\\quad k\\in\\mathbb Z'});

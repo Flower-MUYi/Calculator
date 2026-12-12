@@ -190,3 +190,18 @@ test('inverse phase roots never include the undefined origin',async()=>{
     g.detectIntersections();
     assert.ok(g.axisPoints.length>count);
 });
+
+test('nested waves resolve both inverse branches and shared-phase crossings',async()=>{
+    const {buildMathFunction}=await import('../solvers.js');
+    for (const A of [50,200]) {
+        const phase=['Multiply',A,['Sin',['Multiply',10,'x']]];
+        const f=buildMathFunction(['Sin',phase],'x'),h=buildMathFunction(['Cos',phase],'x');
+        const {g}=await fixture([f,h],{sx:160/Math.PI});
+        assert.equal(f.frequencyBound(1),10*A);
+        g.detectIntersections();
+        assert.equal(g.axisPoints.filter(p=>p.y===0 && Math.abs(f(p.x))<1e-8).length,20*(2*Math.floor(A/Math.PI)+1)+1);
+        const count=Math.floor(A/Math.PI-.25)-Math.ceil(-A/Math.PI-.25)+1;
+        assert.equal(g.detectedIntersections.length,20*count);
+        assert.ok(g.detectedIntersections.every(p=>Math.abs(f(p.x)-h(p.x))<1e-8));
+    }
+});

@@ -740,6 +740,11 @@
             { label: '三阶行列式', latex: '\\begin{vmatrix}1&2&3\\\\0&4&5\\\\1&0&6\\end{vmatrix}' },
             { label: '矩阵乘法', latex: '\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}\\begin{pmatrix}0&1\\\\1&0\\end{pmatrix}' },
             { label: '矩阵求逆', latex: '\\begin{pmatrix}2&1\\\\1&2\\end{pmatrix}^{-1}' },
+            { label: '误差函数积分', method: 'special', latex: '\\int e^{-2x^2+4x}\\,dx' },
+            { label: '菲涅耳积分', method: 'special', latex: '\\int\\sin(3x^2)\\,dx' },
+            { label: '条件收敛积分', method: 'special', latex: '\\int_0^\\infty\\frac{\\sin x}{x}\\,dx' },
+            { label: '伽马与泽塔积分', method: 'special', latex: '\\int_0^\\infty\\frac{x^3}{e^x-1}\\,dx' },
+            { label: '复合振荡交点', latex: '\\sin(50\\sin(10x))=\\cos(50\\sin(10x))' },
             { label: '递推降阶积分', method: 'reduction', latex: '\\int\\frac{x^4}{\\sqrt{9-x^2}}\\,dx' },
             { label: '跨周期积分', method: 'halfAngle', latex: '\\int_0^{2\\pi}\\frac{1}{2+\\cos x}\\,dx' },
             { label: '待定系数积分', method: 'coefficients', latex: '\\int x^2e^x\\sin(2x)\\,dx' },
@@ -955,6 +960,7 @@
                 options.inverseSub = '第二类换元法';
                 options.trigSub = '三角代换';
                 options.partial = '部分分式法';
+                options.special = '特殊函数法';
                 options.coefficients = '待定系数法';
                 options.reduction = '递推降阶法';
                 options.halfAngle = '万能代换（正切半角）';

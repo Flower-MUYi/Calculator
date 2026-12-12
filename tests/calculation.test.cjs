@@ -204,3 +204,36 @@ test('linear trigonometric equations give the entire family of solutions', async
         assert.equal(out.plotData.layers.length,rhs ? 2 : 1);
     }
 });
+
+test('improper integrals require separate endpoint and tail tests',async()=>{
+    const x='x', inf='PositiveInfinity', sin=['Sin',x], square=['Power',x,2];
+    const definite=(f,l=0,u=inf)=>route(['Integrate',f,['Limits',x,l,u]]);
+    for (const [expr,l,u] of [[sin], [['Divide',sin,square]], [['Divide',1,x],-1,1],
+        [['Divide',x,['Add',1,square]]], [['Power',['Add',x,-2],-2]], [['Divide',1,['Multiply',x,['Ln',x]]],2]]) {
+        assert.match((await definite(expr,l,u)).resultLatex,/发散/);
+    }
+    const dirichlet=await definite(['Divide',sin,x]);
+    assert.equal(dirichlet.resultLatex,'\\frac{\\pi}{2}');
+    assert.ok(dirichlet.steps.some(s=>s.title.includes('条件收敛')));
+    assert.equal((await definite(['Divide',['Power',sin,2],square])).resultLatex,'\\frac{\\pi}{2}');
+    assert.match((await definite(['Divide',['Power',x,3],['Add',['Power','ExponentialE',x],-1]])).resultLatex,/15/);
+    assert.match((await definite(['Sin',square])).steps.map(s=>s.title).join(''),/菲涅耳/);
+    assert.match((await definite(['Sin',['Power',x,3]])).resultLatex,/尚未确定/);
+});
+
+test('special primitives identify normalization and logarithmic singularities',async()=>{
+    for (const [expr,name] of [
+        [['Power','ExponentialE',['Negate',['Power','x',2]]],'erf'],
+        [['Power','ExponentialE',['Power','x',2]],'erfi'],
+        [['Divide',['Ln',['Add',1,'x']],'x'],'Li'],
+        [['Divide',['Cos','x'],'x'],'Ci'],
+        [['Divide',['Power','ExponentialE','x'],'x'],'Ei']
+    ]) assert.ok((await route(['Integrate',expr,'x'])).resultLatex.includes(name));
+});
+
+test('unit upper bounds survive formula cleanup',async()=>{
+    const {tidyLatex}=await solvers;
+    assert.equal(tidyLatex('\\int_{0}^{1} f(x)\\,dx'),'\\int_{0}^{1} f(x)\\,dx');
+    const out=await route(['Integrate',['Power','x',-0.99],['Limits','x',0,1]]);
+    assert.ok(out.steps[0].latex.includes('^{1}'));
+});

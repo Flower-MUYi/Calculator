@@ -771,6 +771,37 @@ export class InteractiveGrapher {
             for (let j = i + 1; j < layers.length; j++) {
                 if (layers[i].ellipse || layers[j].ellipse) continue;
                 const f1 = layers[i].fn, f2 = layers[j].fn;
+                // 先求外层零点，再分别反解内层正弦的两支，相切时合并。
+                const n1=f1.nested,n2=f2.nested;
+                const samePhase=n1 && n2 && n1.a===n2.a && n1.b===n2.b && n1.amplitude===n2.amplitude && n1.cosine!==n2.cosine;
+                if ((layers[j]===axis && n1) || samePhase) {
+                    const {a,b,amplitude,cosine}=f1.nested;
+                    const left=a*xMin+b,right=a*xMax+b,tau=2*Math.PI;
+                    const low=Math.min(left,right),high=Math.max(left,right);
+                    const limit=Math.floor(Math.abs(amplitude)/Math.PI)+1;
+                    if (limit*(1+(high-low)/tau)<12000 && Math.abs(low)<1e14 && Math.abs(high)<1e14) {
+                        for(let k=-limit;k<=limit;k++) {
+                            const target=(k+(samePhase ? .25 : cosine ? .5 : 0))*Math.PI/amplitude;
+                            if (Math.abs(target)>1+1e-14) continue;
+                            const u=Math.asin(Math.max(-1,Math.min(1,target)));
+                            for(const phase of [u,Math.PI-u]) {
+                                const first=Math.ceil((low-phase)/tau-1e-12);
+                                const last=Math.floor((high-phase)/tau+1e-12);
+                                for(let j=first;j<=last;j++) {
+                                    const x=(phase+j*tau-b)/a;
+                                    const y=evaluate(f1,x);
+                                    if (!(Math.abs(y-evaluate(f2,x))<1e-7)) continue;
+                                    if (!samePhase) this.addAxisPoint(x,0,'X轴交点');
+                                    else if (!this.pointExists(x,y)) this.detectedIntersections.push({
+                                        x,y,name:'曲线交点',label:'曲线交点',type:'intersection',style:'solid',color:'#facc15',
+                                        latex:'\\left('+formatCoord(x)+','+formatCoord(y)+'\\right)'
+                                    });
+                                }
+                            }
+                        }
+                        continue;
+                    }
+                }
                 if (layers[j]===axis && f1.inverseWave) {
                     // x=0 附近有无限多个零点，只枚举屏幕还能分辨的部分。
                     const {a,cosine}=f1.inverseWave;
@@ -795,6 +826,10 @@ export class InteractiveGrapher {
                         }
                         continue;
                     }
+                }
+                for (const k of [0,n]) {
+                    const y=samples[i][k];
+                    if (layers[j]===axis && Math.abs(y)<1e-11 && Math.abs(samples[i][k? n-1:1])>1e-6) this.addAxisPoint(sampleX[k],0,'X轴交点');
                 }
                 let prevDiff = samples[i][0] - samples[j][0];
                 for (let k = 1; k <= n; k++) {
