@@ -174,6 +174,15 @@ export function computeSmartView(plotData, width, height) {
         [y0, y1] = yWindow(x0, x1);
         sx = width / (x1 - x0); sy = height / (y1 - y0);
     }
+    // 方程交点附近优先显示两条曲线的相对位置，避免宽屏把根挤在一起。
+    if (layers.some(l => l.id === 'lhs') && points.length >= 2 && pSpan < 1e-6) {
+        const center = (x0 + x1) / 2;
+        const radius = Math.max(1, (x1 - x0) * .32);
+        const [low, high] = yWindow(center - radius, center + radius);
+        y0 = low;
+        y1 = high;
+        sy = height / (high - low);
+    }
     const ratio = sy / sx;
     if (ratio > 40) sx = sy / 40; else if (ratio < 1 / 40) sy = sx / 40;
     else if (ratio > 0.4 && ratio < 5) { sx = sy = Math.min(sx, sy); }
@@ -187,7 +196,7 @@ export function computeSmartView(plotData, width, height) {
 
 const STYLE_ID = 'grapher-style';
 const CSS = `
-.gr-wrap { --gr-bg-a: #16213a; --gr-bg-b: #0b1325; position: relative; width: 100%; height: var(--gr-h, 440px); min-height: 320px;
+.gr-wrap { --gr-bg-a: #123544; --gr-bg-b: #0a1c2c; position: relative; width: 100%; height: var(--gr-h, 440px); min-height: 320px;
   border-radius: 6px; overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: none;
   background: radial-gradient(120% 90% at 25% 15%, var(--gr-bg-a) 0%, var(--gr-bg-b) 70%);
   border: 1px solid #243049; box-shadow: inset 0 0 0 1px rgba(255,255,255,.025), inset 0 18px 40px rgba(0,0,0,.18);
@@ -368,7 +377,7 @@ export class InteractiveGrapher {
             <div class="gr-wrap graph-wrapper">
                 <canvas id="graph-canvas" class="gr-canvas" tabindex="0" role="img" aria-label="函数图像，可拖动平移，滚轮缩放，轻触特征点查看详情；方向键平移，加减号缩放，0 键复位"></canvas>
                 <div id="graph-legend" class="gr-legend"></div>
-                <div class="gr-empty" id="graph-empty">输入公式并点击“开始计算”<br>函数图像会显示在这里</div>
+                <div class="gr-empty" id="graph-empty">输入含变量的函数或方程即可绘图</div>
                 <div class="gr-readout" id="graph-readout"></div>
                 <div class="gr-tools" role="toolbar" aria-label="图像控制">
                     <button class="gr-btn" id="btn-zoom-in" type="button" title="放大" aria-label="放大">${ICONS.plus}</button>
@@ -650,6 +659,7 @@ export class InteractiveGrapher {
         const data = plotData || { layers: [], points: [], areas: [] };
         data.layers = (data.layers || []).map((l, i) => ({ ...l, color: l.color || PALETTE[i % PALETTE.length] }));
         this.plotData = data;
+        this.probeX = NaN;
         this.touchTap = null;
         this.selectedTouchPoints = null;
         this.hoveredPoint = null; this.hoveredCurve = null;
@@ -864,8 +874,38 @@ export class InteractiveGrapher {
         this.drawAreas(t);
         this.drawGuides();
         this.drawLayers(t);
+        this.drawProbe();
         this.drawPoints(t);
         this.drawPointLabels(t);
+    }
+
+    drawProbe() {
+        if (!Number.isFinite(this.probeX)) return;
+        const x = this.x2s(this.probeX);
+        if (x < 0 || x > this.width) return;
+        const ctx = this.ctx;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(193, 240, 238, .6)';
+        ctx.setLineDash([4, 5]);
+        ctx.beginPath();
+        ctx.moveTo(x, 0);
+        ctx.lineTo(x, this.height);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        for (const layer of this.plotData.layers) {
+            if (layer.visible === false || typeof layer.fn !== 'function') continue;
+            let y;
+            try { y = this.y2s(layer.fn(this.probeX)); } catch { continue; }
+            if (!Number.isFinite(y) || y < 0 || y > this.height) continue;
+            ctx.fillStyle = layer.color;
+            ctx.lineWidth = 2;
+            ctx.strokeStyle = '#fff';
+            ctx.beginPath();
+            ctx.arc(x, y, 5, 0, 2 * Math.PI);
+            ctx.fill();
+            ctx.stroke();
+        }
+        ctx.restore();
     }
 
     halo(text, x, y) {
@@ -898,9 +938,9 @@ export class InteractiveGrapher {
         };
         ctx.lineWidth = 1;
         ctx.strokeStyle = 'rgba(148, 163, 184, 0.06)';
-        if (lines(true)) ctx.stroke();
+        if (!this.hideGrid && lines(true)) ctx.stroke();
         ctx.strokeStyle = 'rgba(148, 163, 184, 0.15)';
-        lines(false); ctx.stroke();
+        if (!this.hideGrid) { lines(false); ctx.stroke(); }
 
         // 坐标轴
         const ox = this.x2s(0), oy = this.y2s(0);

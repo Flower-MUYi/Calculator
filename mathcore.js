@@ -613,7 +613,7 @@ export function linearForm(node, vars) {
 }
 
 /** 高斯-若尔当消元，返回 { type: 'unique'|'none'|'infinite', solution, rank, rref } */
-export function gaussJordan(aug, nVars) {
+export function gaussJordan(aug, nVars, onPivot) {
     const m = aug.map(r => r.slice());
     let row = 0;
     const pivots = [];
@@ -629,6 +629,7 @@ export function gaussJordan(aug, nVars) {
             const f = m[k][col];
             if (Math.abs(f) > 0) m[k] = m[k].map((v, j) => v - f * m[row][j]);
         }
+        onPivot?.(m, row, best, col);
         pivots.push(col);
         row++;
     }

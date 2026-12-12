@@ -1835,7 +1835,7 @@ function plotLayersForIntegral(varName, integrandFn, primitiveFn) {
 /**
  * 积分求解器导出主入口 (支持不定积分、定积分与反常积分)
  */
-export function solveIntegral({ targetExpr, variable, lower, upper, isDefinite, conditionExpr }, ce) {
+export function solveIntegral({ targetExpr, variable, lower, upper, isDefinite, conditionExpr, method }, ce) {
     const { expr: cleanExpr, inferredVar } = unwrapAST(targetExpr);
     const varName = inferredVar || variable || 'x';
     const steps = [];
@@ -1919,8 +1919,8 @@ export function solveIntegral({ targetExpr, variable, lower, upper, isDefinite, 
     // 符号路径
     let finalF = null, primitiveFn = null, symbolicVal = NaN, symbolicLatex = null;
     _integrationDepth = 0;
-    const rawIntegral = integrateNode(cleanExpr, varName, ce, steps);
-    if (!isUnevaluatedIntegral(rawIntegral)) {
+    const rawIntegral = method === 'numeric' ? null : integrateNode(cleanExpr, varName, ce, steps);
+    if (rawIntegral && !isUnevaluatedIntegral(rawIntegral)) {
         finalF = rawIntegral.simplify();
         primitiveFn = buildMathFunction(finalF.json, varName, ce);
         if (!improper) {
@@ -1962,7 +1962,7 @@ export function solveIntegral({ targetExpr, variable, lower, upper, isDefinite, 
             if (isFinite(v)) symbolicVal = v;
         }
     } else {
-        steps.push({ title: '未找到初等原函数，改用数值积分（tanh-sinh 双指数求积）', latex: `\\int_{${lowTex}}^{${upTex}} ${integrandLatex} \\, d${varName} \\approx \\text{数值求积}` });
+        steps.push({ title: method === 'numeric' ? '采用双指数求积法，在端点附近加密采样' : '未找到初等原函数，改用双指数求积法', latex: `\\int_{${lowTex}}^{${upTex}} ${integrandLatex} \\, d${varName} \\approx \\text{数值求积}` });
     }
 
     // 数值积分交叉检验
@@ -1971,7 +1971,10 @@ export function solveIntegral({ targetExpr, variable, lower, upper, isDefinite, 
     let finalVal = numericVal, finalLatex, exact = false;
 
     const agree = isFinite(symbolicVal) && Math.abs(symbolicVal - numericVal) <= 1e-6 * (1 + Math.abs(numericVal));
-    if (agree && !improper && symbolicLatex) {
+    if (method === 'numeric' && Number.isFinite(numericVal)) {
+        finalLatex = '\\approx ' + Number(numericVal.toPrecision(12));
+        steps.push({ title: '按积分方向汇总加权采样值', latex: 'I ' + finalLatex });
+    } else if (agree && !improper && symbolicLatex) {
         finalLatex = symbolicLatex;
         exact = true;
     } else {
@@ -2001,7 +2004,7 @@ export function solveIntegral({ targetExpr, variable, lower, upper, isDefinite, 
             { layerId: 'f', x: U, y: integrandFn(U), label: `积分上限 b=${MC.fmt(U)}`, name: '积分上限', latex: `b = ${MC.fmt(U)}`, style: 'solid', color: '#38bdf8' }
         ].filter(p => isFinite(p.y)) : []
     };
-    return formatOutput({ resultLatex: withApprox(finalLatex, finalVal), steps, plotData });
+    return formatOutput({ resultLatex: method === 'numeric' ? finalLatex : withApprox(finalLatex, finalVal), steps, plotData });
 }
 
 // ==========================================
@@ -2184,7 +2187,7 @@ function rootLatex(r) {
     return d.exact ? d.latex : MC.fmt(r);
 }
 
-export function solveEquation({ lhs, rhs, variable, conditionExpr }, ce) {
+export function solveEquation({ lhs, rhs, variable, conditionExpr, method }, ce) {
     const { expr: cL } = unwrapAST(lhs);
     const { expr: cR } = unwrapAST(rhs);
     const steps = [];
@@ -2253,7 +2256,18 @@ export function solveEquation({ lhs, rhs, variable, conditionExpr }, ce) {
             const rationalAll = pr.roots.every(r => r.im === 0 && r.exact);
 
             // 二次式：能因式分解就分解，否则用判别式与求根公式
-            if (MC.pDeg(cur) === 2 && !(deg === 2 && rationalAll)) {
+            const completeSquare = deg === 2 && method === 'square';
+            const useFactors = deg === 2 && rationalAll && !completeSquare && method !== 'formula';
+            if (completeSquare) {
+                const [c, b, a] = cur;
+                const shift = b / (2 * a);
+                const right = shift * shift - c / a;
+                const left = '\\left(' + MC.polyLatex([shift, 1], variable) + '\\right)';
+                steps.push({ title: '两边同除以二次项系数，将常数移到右边', latex: MC.polyLatex([0, b / a, 1], variable) + '=' + MC.fmt(-c / a) });
+                steps.push({ title: '两边加上一次项系数一半的平方，配成完全平方', latex: left + '^2=' + MC.fmt(right) });
+                steps.push(right < 0 ? { title: '平方在实数域内非负，因此没有实根', latex: left + '^2 \\ge 0' }
+                    : { title: '开平方并移项', latex: variable + '=' + MC.fmt(-shift) + '\\pm\\sqrt{' + MC.fmt(right) + '}' });
+            } else if (MC.pDeg(cur) === 2 && !useFactors) {
                 const [c, b, a] = cur;
                 const delta = b * b - 4 * a * c;
                 steps.push({
@@ -2292,7 +2306,7 @@ export function solveEquation({ lhs, rhs, variable, conditionExpr }, ce) {
                 }
             }
             // 完全分解 → 乘积为零
-            if (deg >= 3 || (deg === 2 && rationalAll)) {
+            if (deg >= 3 || useFactors) {
                 steps.push({ title: deg >= 3 ? '把多项式完全分解（实数域）' : '因式分解', latex: `${MC.factorLatex(fac, variable)} = 0` });
                 const eqs = [...fac.linear.map(f => `${linFactor(f.r)} = 0`), ...fac.quad.map(f => `${MC.polyLatex([f.q, f.p, 1], variable)} = 0 \\;(\\text{无实根})`)];
                 steps.push({ title: '乘积等于 0，则至少有一个因式等于 0', latex: eqs.join(' \\;\\text{或}\\; ') });
@@ -2359,8 +2373,8 @@ export function solveEquation({ lhs, rhs, variable, conditionExpr }, ce) {
     }));
     const plotData = {
         layers: [
-            { id: 'lhs', label: 'LHS', name: '左侧 LHS', latex: `\\text{LHS} = ${cleanMathLatex(ce.box(cL).toLatex())}`, color: '#38bdf8', visible: true, fn: fL },
-            { id: 'rhs', label: 'RHS', name: '右侧 RHS', latex: `\\text{RHS} = ${cleanMathLatex(ce.box(cR).toLatex())}`, color: '#f43f5e', dash: [4, 4], visible: true, fn: fR }
+            { id: 'lhs', label: 'LHS', name: '左侧', latex: `${cleanMathLatex(ce.box(cL).toLatex())}`, color: '#38bdf8', visible: true, fn: fL },
+            { id: 'rhs', label: 'RHS', name: '右侧', latex: `${cleanMathLatex(ce.box(cR).toLatex())}`, color: '#f43f5e', dash: [4, 4], visible: true, fn: fR }
         ],
         points: [...rootPoints.filter(p => isFinite(p.y)), ...discardedPoints]
     };
@@ -2989,13 +3003,32 @@ export function solveSeries({ kind, body, variable, lower, upper }, ce) {
     const isProd = kind === 'Product';
 
     if (isFinite(L) && isFinite(U)) {
-        const n = Math.round(U - L) + 1;
+        if (!Number.isSafeInteger(L) || !Number.isSafeInteger(U)) {
+            return formatOutput({ resultLatex: '\\text{求和与连乘的上下限需要安全范围内的整数}', steps, plotData: null });
+        }
+        const n = Math.max(0, U - L + 1);
+        if (n === 0) {
+            steps.push({ title: '下限大于上限，按空和或空积的约定计算', latex: isProd ? '\\prod_{\\varnothing}=1' : '\\sum_{\\varnothing}=0' });
+            return formatOutput({ resultLatex: isProd ? '1' : '0', steps, plotData: null });
+        }
         if (n > 2e6) return formatOutput({ resultLatex: '\\text{项数过多}', steps, plotData: null });
         const first = [], op = isProd ? ' \\cdot ' : ' + ';
         for (let i = 0; i < Math.min(3, n); i++) first.push(`\\left(${MC.describeNumber(term(L + i)).latex}\\right)`);
         steps.push({ title: `共 ${n} 项，展开前几项`, latex: `${first.join(op)}${n > 3 ? `${op}\\cdots${op}\\left(${MC.describeNumber(term(U)).latex}\\right)` : ''}` });
         let acc = isProd ? 1 : 0;
-        for (let i = L; i <= U; i++) acc = isProd ? acc * term(i) : acc + term(i);
+        let correction = 0;
+        for (let i = 0; i < n; i++) {
+            const value = term(L + i);
+            if (!Number.isFinite(value)) return formatOutput({ resultLatex: '\\text{无法求值的项}\\quad ' + v + '=' + (L + i), steps, plotData: null });
+            if (isProd) acc *= value;
+            else {
+                const next = acc + value;
+                correction += Math.abs(acc) >= Math.abs(value) ? (acc - next) + value : (value - next) + acc;
+                acc = next;
+            }
+        }
+        acc += correction;
+        if (!Number.isFinite(acc)) return formatOutput({ resultLatex: '\\text{超出数值计算范围}', steps, plotData: null });
         let latex;
         try {
             const exact = ce.box([kind, cleanBody, ['Tuple', v, L, U]]).evaluate();
@@ -3008,33 +3041,45 @@ export function solveSeries({ kind, body, variable, lower, upper }, ce) {
     }
 
     if (isProd || U !== Infinity || !isFinite(L)) return formatOutput({ resultLatex: '\\text{仅支持有限连乘与 } n \\to +\\infty \\text{ 的无穷级数}', steps, plotData: null });
-    const S = (N) => { let s = 0; for (let i = L; i < L + N; i++) s += term(i); return s; };
-    const tail = Math.abs(term(L + 100000));
-    if (!(tail < 1e-4)) {
-        steps.push({ title: '通项不趋于 0，由级数收敛的必要条件，级数发散', latex: `\\lim_{${v}\\to\\infty} a_{${v}} \\ne 0 \\implies \\text{发散}` });
+    if (!Number.isSafeInteger(L) || !Number.isSafeInteger(L + 16000)) {
+        return formatOutput({ resultLatex: '\\text{请使用安全范围内的整数下限}', steps, plotData: null });
+    }
+    const rational = MC.ratFromAst(cleanBody, v);
+    if (rational && rational.n.some(c => c !== 0) && MC.pDeg(rational.d) - MC.pDeg(rational.n) <= 1 &&
+        !MC.polyRoots(rational.d).roots.some(r => r.im === 0 && r.re >= L && Number.isInteger(r.re))) {
+        steps.push({ title: '比较分子分母的最高次数，通项最终同号，衰减不快于调和级数', latex: '\\deg Q-\\deg P=' + (MC.pDeg(rational.d) - MC.pDeg(rational.n)) + '\\le 1' });
         return formatOutput({ resultLatex: '\\text{级数发散}', steps, plotData: null });
     }
-    const N = 4000, s1 = S(N), s2 = S(2 * N), s3 = S(4 * N);
+    const N = 4000;
+    const sums = [];
+    let partial = 0;
+    for (let i = 1; i <= 4 * N; i++) {
+        partial += term(L + i - 1);
+        if (!Number.isFinite(partial)) return formatOutput({ resultLatex: '\\text{部分和无定义或超出数值范围}', steps, plotData: null });
+        if (i === N || i === 2 * N || i === 4 * N) sums.push(partial);
+    }
+    const [s1, s2, s3] = sums;
     const d1 = s2 - s1, d2 = s3 - s2;
-    if (Math.abs(d1) > 1e-12 && Math.abs(d2 / d1) > 0.6 && Math.abs(d2 / d1) < 1.6 && Math.abs(d2) > 1e-4) {
-        steps.push({ title: '部分和 S_N 随 N 持续增大，不收敛', latex: `S_{${N}} = ${MC.fmt(s1)},\\; S_{${2 * N}} = ${MC.fmt(s2)},\\; S_{${4 * N}} = ${MC.fmt(s3)}` });
-        return formatOutput({ resultLatex: '\\text{级数发散}', steps, plotData: null });
+    const samples = sums.map((value, i) => 'S_{' + N * 2 ** i + '}=' + MC.fmt(value)).join(',\\quad ');
+    steps.push({ title: '比较不同截断位置的部分和', latex: samples });
+    if (Math.abs(term(L + 4 * N)) > 1e-3 || Math.abs(d2) > Math.max(1e-6, Math.abs(d1) * .95)) {
+        return formatOutput({ resultLatex: '\\text{部分和尚未稳定，无法判定收敛性}', steps, plotData: null });
     }
     let limit = s3;
     const ratio = d1 / d2;
     if (isFinite(ratio) && ratio > 1.5 && ratio < 1e4) limit = s3 + d2 / (ratio - 1);
-    steps.push({ title: '部分和序列收敛；对 S_N 做 Richardson 外推估计和', latex: `S_{${N}} = ${MC.fmt(s1)},\\; S_{${2 * N}} = ${MC.fmt(s2)},\\; S_{${4 * N}} = ${MC.fmt(s3)}` });
-    const d = MC.describeNumber(limit);
-    const latex = d.exact ? d.latex : `\\approx ${d.latex}`;
-    steps.push({ title: d.exact ? '识别精确值' : '数值结果', latex: `${sym}_{${v}=${lowTex}}^{\\infty} ${bodyLatex} = ${latex}` });
-    return formatOutput({ resultLatex: withApprox(latex, limit), steps, plotData: null });
+    const exactBasel = L === 1 && rational && rational.n.length === 1 && rational.d.length === 3 &&
+        rational.d[0] === 0 && rational.d[1] === 0 && rational.n[0] === rational.d[2];
+    const latex = exactBasel ? '\\frac{\\pi^2}{6}' : '\\approx ' + MC.fmt(limit);
+    steps.push({ title: exactBasel ? '应用巴塞尔级数求和公式' : '依据部分和估算，数值趋势不能证明收敛', latex: 'S' + (exactBasel ? '=' : '') + latex });
+    return formatOutput({ resultLatex: exactBasel ? withApprox(latex, limit) : latex, steps, plotData: null });
 }
 
 // ==========================================
 // 7. 通用代数化简与求值器
 // ==========================================
 
-export function solveGeneralAlgebra({ targetExpr, conditionExpr }, ce) {
+export function solveGeneralAlgebra({ targetExpr, conditionExpr, method }, ce) {
     const { expr: cleanExpr } = unwrapAST(targetExpr);
     const free = [...MC.freeSymbols(cleanExpr)];
     const v = free.includes('x') ? 'x' : (free[0] || 'x');
@@ -3042,6 +3087,7 @@ export function solveGeneralAlgebra({ targetExpr, conditionExpr }, ce) {
     const fn = buildMathFunction(cleanExpr, v, ce);
     const steps = [];
 
+    let polynomialResult;
     let evalResult = expr, simpResult = expr;
     try { simpResult = expr.simplify(); } catch (e) { }
     try { evalResult = expr.evaluate(); } catch (e) { evalResult = simpResult; }
@@ -3054,9 +3100,11 @@ export function solveGeneralAlgebra({ targetExpr, conditionExpr }, ce) {
             const red = MC.reduceRat(R);
             if (MC.pDeg(red.d) === 0 && MC.pDeg(red.n) >= 2) {
                 const P = MC.pScale(red.n, 1 / red.d[0]);
-                steps.push({ title: '展开为多项式标准形式', latex: MC.polyLatex(P, v) });
+                if (method !== 'factor') steps.push({ title: '展开为多项式标准形式', latex: MC.polyLatex(P, v) });
+                if (method === 'expand') polynomialResult = MC.polyLatex(P, v);
                 const fac = MC.factorReal(P);
-                steps.push({ title: '在实数域内因式分解', latex: MC.factorLatex(fac, v) });
+                if (method !== 'expand') steps.push({ title: '在实数域内因式分解', latex: MC.factorLatex(fac, v) });
+                if (method === 'factor') polynomialResult = MC.factorLatex(fac, v);
                 const rr = MC.polyRoots(P).roots.filter(r => r.im === 0);
                 if (rr.length) steps.push({ title: `令其为 0 的实根`, latex: rr.map(r => `${v} = ${rootLatex(r.re)}`).join(', \\quad ') });
             } else if (MC.pDeg(red.d) >= 1) {
@@ -3074,6 +3122,7 @@ export function solveGeneralAlgebra({ targetExpr, conditionExpr }, ce) {
     }
     let resTex = cleanMathLatex(evalResult.toLatex());
     if (free.length === 0) { try { resTex = withApprox(resTex, MC.compileAST(cleanExpr, '__none__')(0)); } catch (e) { } }
+    if (polynomialResult) resTex = polynomialResult;
     steps.push({ title: '最终计算结果', latex: resTex });
     return formatOutput({
         resultLatex: resTex,
@@ -3447,7 +3496,7 @@ function solveSymbolicMatrix(expr, ce) {
     return { ...output, steps: [...steps, ...output.steps] };
 }
 
-export function solveMatrix({ expr }, ce) {
+export function solveMatrix({ expr, method }, ce) {
     const steps = [];
     try {
         const top = MC.unwrap(expr);
@@ -3456,6 +3505,32 @@ export function solveMatrix({ expr }, ce) {
             steps.push({ title: '确定矩阵表达式', latex: matExprLatex(expr) });
         } catch {
             return solveSymbolicMatrix(expr, ce);
+        }
+        if (method === 'rowInverse' && top[1]?.[0] === 'Matrix') {
+            const A = parseMatrixNode(top[1]).data;
+            const n = A.length;
+            if (A[0].length !== n) throw new Error('只有方阵才有逆矩阵');
+            const identity = MC.matIdentity(n);
+            const augmented = A.map((row, i) => [...row, ...identity[i]]);
+            steps.push({ title: '在原矩阵右侧拼接单位矩阵', latex: MC.augLatex(A, identity) });
+            const reduced = MC.gaussJordan(augmented, n, (rows, pivot, best, col) => {
+                const swap = best === pivot ? '' : '交换第 ' + (pivot + 1) + '、' + (best + 1) + ' 行，';
+                steps.push({ title: swap + '将第 ' + (col + 1) + ' 列主元化为 1，再消去该列其他元素',
+                    latex: MC.augLatex(rows.map(row => row.slice(0, n)), rows.map(row => row.slice(n))) });
+            });
+            if (reduced.rank < n) return formatOutput({ resultLatex: '\\text{矩阵不可逆}', steps, plotData: null });
+            const inverse = reduced.rref.map(row => row.slice(n));
+            steps.push({ title: '将原矩阵与所得逆矩阵相乘，验证结果', latex: 'AA^{-1}=' + MC.matLatex(MC.matMul(A, inverse)), kind: 'check' });
+            return formatOutput({ resultLatex: MC.matLatex(inverse), steps, plotData: null });
+        }
+        if (method === 'eliminate') {
+            const node = top[0] === 'Determinant' ? top[1] : top;
+            const A = parseMatrixNode(node).data;
+            if (A.length !== A[0].length) throw new Error('只有方阵才有行列式');
+            const { U, det, swaps } = MC.matDet(A);
+            steps.push({ title: '选取主元，逐列消去主元下方元素，共交换 ' + swaps + ' 次行', latex: MC.matLatex(U) });
+            steps.push({ title: '每次交换行改变一次符号，主元为零且无法换行时行列式为零', latex: '\\det A=(-1)^{' + swaps + '}\\cdot ' + U.map((row, i) => '(' + MC.fmt(row[i]) + ')').join('\\cdot ') + '=' + MC.fmt(det) });
+            return formatOutput({ resultLatex: MC.fmt(det), steps, plotData: null });
         }
         // 单个矩阵 → 性质总览
         if (Array.isArray(top) && top[0] === 'Matrix' && !parseMatrixNode(top).det) {

@@ -259,6 +259,111 @@
         .matrix-size-fields { display: flex; flex-wrap: wrap; gap: 12px; }
         .matrix-size-fields label { display: grid; gap: 4px; }
         .matrix-size-fields input { width: 7em; font: inherit; padding: 6px; }
+        /* 工作区 */
+        :root {
+            --paper: #f3f6f6; --sheet: #fff; --ink: #142c36; --ink-soft: #576d76;
+            --rule: #dbe5e6; --accent: #087969; --accent-deep: #055d51; --marker: #c6f0e4;
+            --serif: var(--sans);
+        }
+        body { background: var(--paper); }
+        .page { max-width: 1380px; padding: 0 4vw 60px; }
+        .masthead, .panel-head, .brand, .graph-actions, .method, #quick, #topics, #probe {
+            display: flex; align-items: center; gap: 10px;
+        }
+        .masthead { padding: 23px 0; margin: 0; }
+        .brand span { display: grid; place-items: center; background: var(--accent); color: white;
+            border-radius: 12px; width: 40px; height: 40px; font: italic 30px Georgia; }
+        .masthead h1 { font-size: 1.35rem; letter-spacing: .025em; }
+        .status { background: transparent; border: 0; padding: 0; }
+        .layout, .workbook { gap: 18px; }
+        .sheet { min-width: 0; border-radius: 18px; padding: 22px; border: 1px solid var(--rule); box-shadow: 0 3px 8px #102d3705; }
+        .panel-head { justify-content: space-between; margin-bottom: 10px; }
+        .sheet h2 { font-size: 1.06rem; margin: 0; }
+        .derivation h2 { margin-bottom: 16px; }
+        .formula-field { border-radius: 11px; }
+        math-field#myMathInput { background: #f8fbfb; border-radius: 11px; font-size: 1.65rem; min-height: 86px; }
+        #quick, #topics { gap: 6px; flex-wrap: wrap; margin-top: 10px; }
+        #quick button, #topics button, .graph-actions button {
+            cursor: pointer; color: var(--ink-soft); border: 1px solid var(--rule); background: white;
+            border-radius: 8px; padding: 6px 10px; min-height: 34px; font: 500 .85rem var(--sans);
+        }
+        #quick button { flex: 1; font: 17px Georgia, serif; padding: 5px; }
+        #quick button:hover, #topics button[aria-pressed=true], .graph-actions button[aria-pressed=true] {
+            color: var(--accent-deep); background: #e4f6f1; border-color: #aedcd0;
+        }
+        .actions { gap: 10px; }
+        .method { flex: 1; font-size: .88rem; color: var(--ink-soft); }
+        select, #probeX, .matrix-size-fields input { color: var(--ink); border: 1px solid var(--rule); background: white;
+            border-radius: 9px; padding: 9px; font: inherit; min-width: 0; }
+        #method { flex: 1; min-height: 44px; opacity: 1; }
+        .btn-run { border-radius: 10px; min-height: 44px; padding: 10px 26px; }
+        .examples { border-top: 1px solid var(--rule); margin-top: 16px; padding-top: 12px; }
+        .examples summary { cursor: pointer; font-size: .93rem; color: var(--accent-deep); font-weight: 600; }
+        .chips { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,195px),1fr)); margin-top: 12px; }
+        .chip { min-width: 0; overflow-x: auto; border-radius: 9px; padding: 12px; text-align: left; }
+        .chip .katex { display: block; margin-top: 8px; font-size: 1.1rem; }
+        .chip:hover, .step-math { background: #f6faf9; }
+        .answer-head, .stage-head { flex-wrap: wrap; align-items: center; gap: 8px; }
+        #resultOutput .hl, #resultOutput .hl.block { background: none; border: 0; color: var(--accent-deep); padding: 4px 0; }
+        #resultOutput .hl.block { font-size: 1.25rem; width: max-content; max-width: none; }
+        .step-title { font-size: .98rem; line-height: 1.65; overflow-wrap: anywhere; }
+        .step-math { border-radius: 10px; font-size: 1rem; }
+        .step-math .katex-display > .katex { text-align: left; }
+        .step-no { border-radius: 50%; }
+        .step:last-child { padding-bottom: 0; }
+        .stage { min-width: 0; }
+        .workbook > * { min-width: 0; }
+        .graph-actions { gap: 6px; }
+        #graphContainer { --gr-h: clamp(340px, 53vh, 640px); }
+        #graphContainer .gr-wrap { border-radius: 12px; }
+        #graphContainer .gr-legend { max-height: 28%; overflow: auto; }
+        #graphContainer .gr-chip { max-width: 100%; overflow: auto; }
+        #probe[hidden] { display: none; }
+        #probe { margin-top: 14px; flex-wrap: wrap; font-size: .9rem; }
+        #probeX { width: 98px; margin-left: 5px; font-size: 16px; }
+        #probeY { color: var(--accent-deep); overflow-wrap: anywhere; }
+        .graph-note { color: var(--ink-soft); font-size: .8rem; margin: 12px 0 0; }
+        .graph-open { overflow: hidden; }
+        .stage.expanded { position: fixed; inset: 0; z-index: 100; background: var(--sheet); overflow: auto; }
+        .expanded .sheet { border: 0; border-radius: 0; }
+        .expanded #graphContainer { --gr-h: calc(100dvh - 180px); }
+        @media(min-width: 960px) {
+            .layout:has(.stage[hidden]) .workbook { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); grid-column: 1 / -1; align-items: start; }
+            .layout:has(.stage[hidden]) .derivation { grid-column: 2; grid-row: 1 / span 4; }
+            .layout:has(.stage[hidden]) .workbook > :not(.derivation) { grid-column: 1; }
+            .layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); }
+            .stage:not(.expanded) { position: sticky; top: 14px; }
+        }
+        @media(max-width: 959px) {
+            .page { max-width: 760px; }
+            .workbook { display: contents; }
+            .stage { grid-row: 3; }
+            .stage.expanded { grid-row: auto; }
+            .derivation { grid-row: 4; }
+            .layout:has(.stage[hidden]) .derivation { grid-row: 3; }
+            .layout { gap: 12px; }
+            .sheet { padding: 16px; border-radius: 14px; }
+            .masthead { padding: 15px 0; }
+            .brand span { width: 32px; height: 32px; font-size: 24px; }
+            .brand h1 { font-size: 1.15rem; }
+            #quick button, .graph-actions button, #topics button { min-height: 40px; }
+            #quick button { flex: 1 0 21%; }
+            .stage:not(.expanded) #graphContainer { --gr-h: min(85vw, 420px); }
+        }
+        @media(max-width: 560px) {
+            .page { padding-inline: 10px; }
+            .sheet { padding: 13px; }
+            .status { font-size: .76rem; }
+            .entry #calcBtn { width: auto; padding: 10px 16px; }
+            .method { gap: 6px; }
+            .panel-head { margin-bottom: 4px; }
+            math-field#myMathInput { font-size: 1.35rem; min-height: 70px; }
+            #resultOutput { font-size: 1.18rem; }
+            .examples { padding-top: 0; margin-top: 12px; }
+            .examples summary { line-height: 44px; }
+            .stage-head h2 { font-size: 1rem; }
+            .graph-actions button { padding-inline: 8px; }
+        }
     </style>
 </head>
 
@@ -286,27 +391,26 @@
     </dialog>
     <div class="page">
         <header class="masthead">
-            <div>
-                <h1>微积分推演台</h1>
-                <p>输入一个公式，得到分步推导、最终结果和函数图像。支持求导、积分、极限、方程、不等式、微分方程与级数。</p>
-            </div>
+            <div class="brand"><span aria-hidden="true">∫</span><h1>微积分推演台</h1></div>
             <span class="status" id="engineStatus" data-state="loading" role="status">引擎加载中</span>
         </header>
 
         <div class="layout">
             <main class="workbook">
                 <section class="sheet entry" aria-labelledby="entryTitle">
-                    <h2 id="entryTitle">输入公式</h2>
+                    <div class="panel-head"><h2 id="entryTitle">公式</h2><button type="button" class="btn-quiet" id="clearFormula">清空</button></div>
                     <div class="formula-field"><math-field id="myMathInput" aria-label="公式输入框"></math-field>
                     <button class="mobile-menu-trigger" type="button" id="mobileMathOpen" aria-label="公式菜单" aria-haspopup="dialog" aria-controls="mobileMathMenu" aria-expanded="false"><span aria-hidden="true">☰</span></button></div>
 
+                    <div id="quick" aria-label="常用公式"></div>
                     <div class="actions">
+                        <label class="method">解法<select id="method"></select></label>
                         <button class="btn-run" id="calcBtn" type="button">开始计算</button>
-                        <span class="hint">或按 <kbd>Enter</kbd> 计算</span>
+
                     </div>
 
                     <details class="examples">
-                        <summary>查看例题</summary>
+                        <summary>例题库</summary><div id="topics"></div>
                         <div class="chips" id="chips"></div>
                     </details>
                 </section>
@@ -322,7 +426,7 @@
                     <div id="resultOutput"><span class="empty">输入公式并点击“开始计算”，结果会显示在这里。</span></div>
                 </section>
 
-                <section class="derivation" aria-labelledby="stepsTitle">
+                <section class="sheet derivation" aria-labelledby="stepsTitle">
                     <h2 id="stepsTitle">推导步骤</h2>
                     <ol class="steps" id="stepsContainer">
                         <li class="empty" style="padding-left:2px">计算完成后，每一步推导会按顺序列在这里。</li>
@@ -330,7 +434,7 @@
                 </section>
 
                 <details class="debug">
-                    <summary><span>调试：公式的语法树 (MathJSON)</span></summary>
+                    <summary><span>查看公式结构 · MathJSON</span></summary>
                     <pre id="ASTOutput">加载中…</pre>
                 </details>
             </main>
@@ -339,9 +443,11 @@
                 <div class="sheet">
                     <div class="stage-head">
                         <h2 id="graphTitle">函数图像</h2>
-                        <span class="hint">拖动平移，滚轮缩放，双击适应；点图例可隐藏曲线</span>
+                        <div class="graph-actions"><button id="grid" type="button" aria-pressed="true">网格</button><button id="expand" type="button" aria-pressed="false">放大图像</button></div>
                     </div>
                     <div id="graphContainer"></div>
+                    <div id="probe" hidden><label>横坐标 <input id="probeX" type="number" step="any" placeholder="输入 x"></label><output id="probeY"></output></div>
+                    <p class="graph-note">拖动平移 · 双指或滚轮缩放 · 点击图例切换曲线</p>
                 </div>
             </aside>
         </div>
@@ -350,6 +456,7 @@
     <script type="module">
         import { MathfieldElement } from 'https://unpkg.com/mathlive@0.111.4?module';
         import { ComputeEngine } from 'https://unpkg.com/@cortex-js/compute-engine?module';
+        import * as MC from './mathcore.js';
         import { routeCalculation } from './router.js';
         import { InteractiveGrapher } from './grapher.js';
 
@@ -606,11 +713,16 @@
         let lastResultLatex = '';
 
         const EXAMPLES = [
+            { label: '二次方程', latex: 'x^2-4x+3=0' },
+            { label: '多项式', latex: '(x-1)(x+3)' },
+            { label: '最大公因数', latex: '\\gcd(252,105)' },
+            { label: '曲线与面积', latex: '\\int_0^3 (3x-x^2)\\,dx' },
+            { label: '含参行列式', latex: '\\begin{vmatrix}x&1\\\\2&4\\end{vmatrix}=10' },
             { label: '求导', latex: '\\frac{d}{dx}\\left(x^2\\sin x\\right)' },
             { label: '不定积分', latex: '\\int \\frac{1}{x^2-1}\\,dx' },
             { label: '定积分', latex: '\\int_0^{\\infty} e^{-x^2}\\,dx' },
             { label: '极限', latex: '\\lim_{x\\to0}\\frac{\\sin x}{x}' },
-            { label: '方程', latex: 'x^3-6x^2+11x-6=0' },
+            { label: '三次方程', latex: 'x^3-6x^2+11x-6=0' },
             { label: '不等式', latex: '\\frac{x-1}{x-3}\\le0' },
             { label: '圆', latex: 'x^2+y^2=4' },
             { label: '微分方程', latex: "y'+2y=x" },
@@ -662,6 +774,24 @@
 
         // ---------- 示例 ----------
         const chips = $('chips');
+        const topics = ['全部', '代数', '微积分', '矩阵', '微分方程'];
+        const topicFor = label => {
+            if (/矩阵|行列式/.test(label)) return '矩阵';
+            if (/微分方程|二阶方程/.test(label)) return '微分方程';
+            return /积分|求导|极限|级数|面积/.test(label) ? '微积分' : '代数';
+        };
+        for (const topic of topics) {
+            const tab = document.createElement('button');
+            tab.textContent = topic;
+            tab.setAttribute('aria-pressed', topic === '全部');
+            tab.onclick = () => {
+                for (const t of $('topics').children) t.setAttribute('aria-pressed', t === tab);
+                [...chips.children].forEach((chip, i) => {
+                    chip.hidden = topic !== '全部' && topicFor(EXAMPLES[i].label) !== topic;
+                });
+            };
+            $('topics').append(tab);
+        }
         EXAMPLES.forEach(ex => {
             const b = document.createElement('button');
             b.type = 'button';
@@ -670,6 +800,7 @@
             b.innerHTML = `${escapeHtml(ex.label)}　${katexHTML(ex.latex)}`;
             b.addEventListener('click', () => {
                 mathInput.value = ex.latex;
+                $('method').value = 'auto';
                 updateAST();
                 runCalculation();
                 if (!mobileLayout.matches) mathInput.focus();
@@ -682,7 +813,17 @@
         });
 
         // ---------- 渲染结果 ----------
+        function clearOutput() {
+            stepsContainer.replaceChildren();
+            timingEl.textContent = '';
+            typeBadge.hidden = copyBtn.hidden = true;
+            lastResultLatex = '';
+            grapher.setData(null);
+            $('probe').hidden = true;
+            document.querySelector('.stage').hidden = mobileLayout.matches;
+        }
         function showProblem(msg) {
+            clearOutput();
             resultOutput.innerHTML = `<span class="problem">${escapeHtml(msg)}</span>`;
             typeBadge.hidden = true;
             copyBtn.hidden = true;
@@ -717,13 +858,16 @@
                 li.style.setProperty('--i', Math.min(i, 12));
                 li.innerHTML = `
                     <span class="step-no" aria-hidden="true">${i + 1}</span>
-                    <div class="step-title"><span class="step-tag">${KIND_LABELS[step.kind] || '计算'}</span>${titleHTML(step.title)}</div>
+                    <div class="step-title"><span class="step-tag">${KIND_LABELS[step.kind] || '计算'}</span>${step.title === KIND_LABELS[step.kind] ? '' : titleHTML(step.title)}</div>
                     <div class="step-math"></div>`;
                 setMath(li.querySelector('.step-math'), step.latex, true);
                 stepsContainer.appendChild(li);
             });
 
+            $('probeX').value = '';
+            document.querySelector('.stage').hidden = !(output.plotData?.layers?.length || output.plotData?.points?.length);
             grapher.setData(output.plotData || null);
+            updateProbe();
         }
 
         // 取当前公式的 MathJSON：依次尝试 expression.json、getValue('math-json')、用 CE 解析 LaTeX
@@ -765,8 +909,96 @@
             });
         }
 
-        function runCalculation() {
-            if (calcBtn.disabled) return;
+        const method = $('method');
+        function listMethods(ast) {
+            const options = { auto: '自动选择' };
+            if (!Array.isArray(ast)) return options;
+            const [op, left, right] = ast;
+            if (left?.[0] === 'Matrix' && (op === 'Inverse' || (op === 'Power' && right === -1))) {
+                const rows = left[1].slice(1);
+                if (rows.every(row => row.length === rows.length + 1 && row.slice(1).every(Number.isFinite))) {
+                    options.rowInverse = '增广矩阵消元';
+                }
+            } else if (op === 'Integrate' && (ast.length >= 4 || (Array.isArray(right) && right.length >= 4))) {
+                options.numeric = '数值积分';
+            } else if (op === 'Determinant' && left?.[0] === 'Matrix' ||
+                op === 'Matrix' && String(right?.str ?? right).includes('|')) {
+                const rows = (op === 'Matrix' ? left : left[1]).slice(1);
+                if (rows.length >= 2 && rows.length <= 3 && rows.every(row => row.slice(1).every(v => typeof v === 'number'))) {
+                    options.eliminate = '高斯消元法';
+                }
+            } else if (['Equal', 'Add', 'Subtract', 'Multiply', 'Power'].includes(op)) {
+                const vars = [...MC.freeSymbols(ast)];
+                if (vars.length !== 1) return options;
+                const r = MC.ratFromAst(op === 'Equal' ? ['Subtract', left, right] : ast, vars[0]);
+                if (!r || MC.pDeg(r.d) !== 0 || MC.pDeg(r.n) < 2) return options;
+                if (op !== 'Equal') Object.assign(options, { expand: '展开多项式', factor: '因式分解' });
+                else if (MC.pDeg(r.n) === 2) Object.assign(options, { square: '配方法', formula: '求根公式' });
+            }
+            return options;
+        }
+        function refreshMethods(ast) {
+            const selected = method.value;
+            let options;
+            try { options = listMethods(ast); } catch { options = { auto: '自动选择' }; }
+            method.replaceChildren(...Object.entries(options).map(([key, label]) => new Option(label, key)));
+            method.value = Object.hasOwn(options, selected) ? selected : 'auto';
+            method.disabled = method.length === 1;
+        }
+        function updateProbe() {
+            const curves = (grapher.plotData?.layers ?? []).filter(layer => typeof layer.fn === 'function' && layer.visible !== false);
+            $('probe').hidden = !curves.length;
+            const x = $('probeX').valueAsNumber;
+            $('probeY').textContent = Number.isFinite(x) ? curves.map((layer, i) => {
+                let value;
+                try { value = layer.fn(x); } catch { value = NaN; }
+                return (layer.name || '曲线 ' + (i + 1)) + ' ≈ ' + (Number.isFinite(value) ? MC.fmt(value) : '无定义');
+            }).join('　') : '输入横坐标查看函数值';
+            grapher.probeX = curves.length ? x : NaN;
+            grapher.requestRender();
+        }
+        $('probeX').oninput = updateProbe;
+        $('graphContainer').addEventListener('click', e => {
+            if (e.target.closest('.gr-chip')) updateProbe();
+        });
+        $('grid').onclick = () => {
+            grapher.hideGrid = !grapher.hideGrid;
+            $('grid').setAttribute('aria-pressed', !grapher.hideGrid);
+            grapher.requestRender();
+        };
+        function expandGraph() {
+            const open = document.querySelector('.stage').classList.toggle('expanded');
+            $('expand').textContent = open ? '收起图像' : '放大图像';
+            $('expand').setAttribute('aria-pressed', open);
+            document.body.classList.toggle('graph-open', open);
+            requestAnimationFrame(() => grapher.resize());
+        }
+        $('expand').onclick = expandGraph;
+        document.addEventListener('keydown', e => {
+            if (e.key === 'Escape' && document.body.classList.contains('graph-open')) expandGraph();
+        });
+        for (const [name, template] of [
+            ['x²', '{#0}^2'], ['√', '\\sqrt{#0}'], ['a/b', '\\frac{#0}{#?}'], ['π', '\\pi'],
+            ['sin', '\\sin(#0)'], ['d/dx', '\\frac{d}{dx}(#0)'], ['∫', '\\int #0\\,dx'], ['lim', '\\lim_{x\\to #?}#0']
+        ]) {
+            const button = document.createElement('button');
+            button.textContent = name;
+            button.onpointerdown = e => e.preventDefault();
+            button.onclick = () => { mathInput.focus(); mathInput.insert(template); };
+            $('quick').append(button);
+        }
+        let revision = 0;
+        function edited() {
+            revision++;
+            calcBtn.disabled = false;
+            calcBtn.textContent = '开始计算';
+            updateAST();
+            clearOutput();
+            resultOutput.textContent = '等待计算';
+        }
+        $('clearFormula').onclick = () => { mathInput.value = ''; edited(); mathInput.focus(); };
+        method.onchange = runCalculation;
+        function runCalculation(initial = false) {
             dismissMobileKeyboard();
             if (!ce) { showProblem('计算引擎还没有加载完成，请稍候再试。'); return; }
             const latex = (mathInput.getValue ? mathInput.getValue('latex') : mathInput.value) || '';
@@ -781,22 +1013,27 @@
                 revealMobileResult();
                 return;
             }
+            refreshMethods(currentAST);
+            const job = ++revision;
             calcBtn.disabled = true;
             calcBtn.textContent = '计算中…';
             // 让按钮状态先绘制出来，再执行同步计算
             setTimeout(() => {
                 const t0 = performance.now();
                 try {
-                    const output = routeCalculation(currentAST, ce);
+                    if (job !== revision) return;
+                    const output = routeCalculation(currentAST, ce, method.value);
                     renderOutput(output, performance.now() - t0);
                 } catch (err) {
                     console.error(err);
                     showProblem(`计算失败：${err.message || '未知错误'}。试试换一种写法。`);
                     grapher.setData(null);
                 } finally {
-                    calcBtn.disabled = false;
-                    calcBtn.textContent = '开始计算';
-                    revealMobileResult();
+                    if (job === revision) {
+                        calcBtn.disabled = false;
+                        calcBtn.textContent = '开始计算';
+                    }
+                    if (initial !== true && job === revision) revealMobileResult();
                 }
             }, 20);
         }
@@ -814,8 +1051,9 @@
         function updateAST() {
             try {
                 const latex = (mathInput.getValue ? mathInput.getValue('latex') : mathInput.value) || '';
-                if (!latex.trim()) { ASTOutput.textContent = '（输入公式后，这里会显示它的语法树）'; return; }
+                if (!latex.trim()) { refreshMethods(null); ASTOutput.textContent = '（输入公式后，这里会显示它的语法树）'; return; }
                 const ast = getCurrentAST(latex);
+                refreshMethods(ast);
                 ASTOutput.textContent = ast === null ? '（暂时无法解析当前输入）' : prettyJSON(ast);
             } catch (e) { ASTOutput.textContent = '（暂时无法解析当前输入）'; }
         }
@@ -826,11 +1064,13 @@
             statusEl.dataset.state = 'ready';
             statusEl.textContent = '引擎就绪';
 
-            mathInput.addEventListener('input', updateAST);
+            mathInput.addEventListener('input', edited);
             mathInput.addEventListener('keydown', (e) => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); runCalculation(); }
             });
-            setTimeout(updateAST, 300);
+            mathInput.value = EXAMPLES[0].latex;
+            updateAST();
+            runCalculation(true);
             calcBtn.addEventListener('click', runCalculation);
 
             copyBtn.addEventListener('click', async () => {

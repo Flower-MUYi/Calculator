@@ -74,7 +74,7 @@ function extractLimitPoint(pointNode, dirNode) {
     return { point, direction };
 }
 
-export function routeCalculation(ast, rawCE) {
+export function routeCalculation(ast, rawCE, method = 'auto') {
     if (isNothing(ast)) return { resultLatex: "", steps: [] };
     // 所有 LaTeX 输出统一走规范打印器（排序、括号、上下标）
     const ce = wrapCE(rawCE);
@@ -99,11 +99,11 @@ export function routeCalculation(ast, rawCE) {
 
         // 含矩阵的表达式：加减乘幂、转置、逆、行列式……
         if (containsMatrix(targetAst)) {
-            return typed('矩阵运算', () => solveMatrix({ expr: targetAst }, ce));
+            return typed('矩阵运算', () => solveMatrix({ expr: targetAst, method }, ce));
         }
 
         if (!Array.isArray(targetAst)) {
-            return typed('化简求值', () => solveGeneralAlgebra({ targetExpr: targetAst, conditionExpr }, ce));
+            return typed('化简求值', () => solveGeneralAlgebra({ targetExpr: targetAst, conditionExpr, method }, ce));
         }
 
         const [operator, ...operands] = targetAst;
@@ -167,7 +167,7 @@ export function routeCalculation(ast, rawCE) {
                     upper = operands[2];
                 }
 
-                return typed((isDefinite ? '定积分' : '不定积分'), () => solveIntegral({ targetExpr, variable, lower, upper, isDefinite, conditionExpr }, ce));
+                return typed((isDefinite ? '定积分' : '不定积分'), () => solveIntegral({ targetExpr, variable, lower, upper, isDefinite, conditionExpr, method }, ce));
             }
 
             case 'Limit': {
@@ -210,7 +210,7 @@ export function routeCalculation(ast, rawCE) {
             case 'Greater':
             case 'GreaterEqual': {
                 if (operands.length === 2) return typed('不等式', () => solveInequality({ lhs: operands[0], rhs: operands[1], rel: operator }, ce));
-                return typed('化简求值', () => solveGeneralAlgebra({ targetExpr: targetAst, conditionExpr }, ce));
+                return typed('化简求值', () => solveGeneralAlgebra({ targetExpr: targetAst, conditionExpr, method }, ce));
             }
 
             case 'Equal': {
@@ -237,16 +237,16 @@ export function routeCalculation(ast, rawCE) {
 
                 // 分支 4：没有未知数 (如 2 + 2 = 4)
                 if (syms.length === 0) {
-                    return typed('化简求值', () => solveGeneralAlgebra({ targetExpr: targetAst, conditionExpr }, ce));
+                    return typed('化简求值', () => solveGeneralAlgebra({ targetExpr: targetAst, conditionExpr, method }, ce));
                 }
 
                 // 分支 5：一元方程求解
                 const variable = getEquationVariable(targetAst);
-                return typed('方程', () => solveEquation({ lhs, rhs, variable, conditionExpr }, ce));
+                return typed('方程', () => solveEquation({ lhs, rhs, variable, conditionExpr, method }, ce));
             }
 
             default:
-                return typed('化简求值', () => solveGeneralAlgebra({ targetExpr: targetAst, conditionExpr }, ce));
+                return typed('化简求值', () => solveGeneralAlgebra({ targetExpr: targetAst, conditionExpr, method }, ce));
         }
     } catch (err) {
         console.error("Calculation router error:", err);
