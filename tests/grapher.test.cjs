@@ -122,3 +122,24 @@ test('wheel zoom keeps its cursor anchor', async () => {
     assert.ok(Math.abs(g.s2x(63) - x) < 1e-12);
     assert.ok(Math.abs(g.s2y(91) - y) < 1e-12);
 });
+
+test('a single curve gets axis markers even at off-grid tangencies', async () => {
+    const { g } = await fixture([x => (x - .137)**2]);
+    g.detectIntersections();
+    assert.equal(g.axisPoints.length, 2);
+    assert.ok(g.axisPoints.some(p=>p.x===0 && p.y===.137**2));
+    assert.ok(g.axisPoints.some(p=>Math.abs(p.x-.137)<1e-7 && !p.y));
+    g.plotData.layers[0].visible=false;
+    g.detectIntersections();
+    assert.deepEqual(g.getVisiblePoints(), []);
+});
+
+test('intersections include tangencies and exclude poles', async () => {
+    const { g } = await fixture([x=>1+(x-.137)**2, ()=>1]);
+    g.detectIntersections();
+    assert.equal(g.detectedIntersections.length,1);
+    assert.ok(Math.abs(g.detectedIntersections[0].x-.137)<1e-7);
+    g.plotData.layers = [{fn:x=>1/(x-.137)}];
+    g.detectIntersections();
+    assert.ok(!g.axisPoints.some(p=>p.y===0));
+});

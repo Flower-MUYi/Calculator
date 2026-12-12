@@ -954,26 +954,39 @@ export function integrateRational(num, den, v = 'x') {
     const sol = solveLinearSystem(M, V);
     if (!sol) return null;
 
+    if (N <= 5) {
+        const equations = M.map((row,i)=>{
+            const terms = row.map((c,j)=>{
+                if (Math.abs(c)<TOL) return '';
+                const coefficient = Math.abs(Math.abs(c)-1)<TOL ? '' : fmt(Math.abs(c));
+                return (c<0?'-':'+') + coefficient + unknowns[j].label;
+            }).join('').replace(/^\+/,'');
+            return terms+'&='+fmt(V[i]);
+        });
+        steps.push({title:'通分后比较各次幂的系数，从常数项开始列方程',
+            latex:'\\begin{aligned}'+equations.join('\\\\')+'\\end{aligned}'});
+    }
+
     // 求值（每个系数取一条等式展示）
     steps.push({
-        title: '比较两端同次幂系数，解得待定系数',
-        latex: unknowns.map((u, i) => `${u.label} = ${fmt(sol[i] / lead)}`).join(',\\; ')
+        title: '解出部分分式中的待定系数',
+        latex: unknowns.map((u, i) => `${u.label} = ${fmt(sol[i])}`).join(',\\; ')
     });
 
     // 逐项积分
     let idx = 0;
     const out = [...terms];
-    const coefLead = 1 / lead;
+    // nrm 已除以首项系数，解出的就是各部分分式的系数。
     factorsList.forEach(fd => {
         for (let k = 1; k <= fd.mult; k++) {
             if (fd.type === 'lin') {
-                const A = sol[idx++] * coefLead;
+                const A = sol[idx++];
                 if (Math.abs(A) < TOL) continue;
                 const base = fd.r === 0 ? v : (fd.r > 0 ? ['Subtract', v, numAst(fd.r)] : ['Add', v, numAst(-fd.r)]);
                 if (k === 1) out.push(['Multiply', numAst(A), ['Ln', ['Abs', base]]]);
                 else out.push(['Multiply', numAst(A / (1 - k)), ['Power', base, 1 - k]]);
             } else {
-                const B = sol[idx++] * coefLead, D = sol[idx++] * coefLead;
+                const B = sol[idx++], D = sol[idx++];
                 const { p, q } = fd;
                 const h = p / 2, s2 = q - h * h;
                 const Q = polyToAst([q, p, 1], v);
@@ -998,6 +1011,11 @@ export function integrateRational(num, den, v = 'x') {
             }
         }
     });
+    if (out.length>terms.length) {
+        const primitives = out.slice(terms.length).map(term=>astToLatex(term)).join(' + ');
+        steps.push({title:'对拆出的各项分别积分，先取一个原函数',
+            latex:'\\int\\frac{'+polyLatex(rem,v)+'}{'+polyLatex(den,v)+'}\\,d'+v+'='+primitives});
+    }
     return { ast: out.length === 1 ? out[0] : ['Add', ...out], steps };
 }
 

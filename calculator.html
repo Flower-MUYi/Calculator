@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>微积分推演台</title>
+    <title>数学推演台</title>
 
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -315,7 +315,12 @@
         .workbook > * { min-width: 0; }
         .graph-actions { gap: 6px; }
         #graphContainer { --gr-h: clamp(340px, 53vh, 640px); }
-        #graphContainer .gr-wrap { border-radius: 12px; }
+        #graphContainer .gr-wrap { border-radius: 12px; height: calc(var(--gr-h) + 46px); }
+        #graphContainer .gr-canvas { height: calc(100% - 46px); }
+        #graphContainer .gr-tools { flex-direction: row; inset: auto 0 0; justify-content: center; gap: 10px; border-radius: 0; }
+        #graphContainer .gr-btn { width: 44px; height: 44px; border: none; }
+        #graphContainer .gr-legend { right: 12px; }
+        #graphContainer .gr-readout { bottom: 54px; }
         #graphContainer .gr-legend { max-height: 28%; overflow: auto; }
         #graphContainer .gr-chip { max-width: 100%; overflow: auto; }
         #probe[hidden] { display: none; }
@@ -326,7 +331,7 @@
         .graph-open { overflow: hidden; }
         .stage.expanded { position: fixed; inset: 0; z-index: 100; background: var(--sheet); overflow: auto; }
         .expanded .sheet { border: 0; border-radius: 0; }
-        .expanded #graphContainer { --gr-h: calc(100dvh - 180px); }
+        .expanded #graphContainer { --gr-h: calc(100dvh - 226px); }
         @media(min-width: 960px) {
             .layout:has(.stage[hidden]) .workbook { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); grid-column: 1 / -1; align-items: start; }
             .layout:has(.stage[hidden]) .derivation { grid-column: 2; grid-row: 1 / span 4; }
@@ -364,6 +369,10 @@
             .stage-head h2 { font-size: 1rem; }
             .graph-actions button { padding-inline: 8px; }
         }
+        .step-math .katex-display, #resultOutput .katex-display { width: max-content; min-width: 100%; }
+        .step-title .katex, .gr-tip-math { max-width: 100%; overflow-x: auto; }
+        .step-title .katex { display: inline-block; vertical-align: middle; padding-block: .2em; }
+        @media(max-width:600px) { .step-math .katex { font-size: 1.05em; } }
     </style>
 </head>
 
@@ -391,7 +400,7 @@
     </dialog>
     <div class="page">
         <header class="masthead">
-            <div class="brand"><span aria-hidden="true">∫</span><h1>微积分推演台</h1></div>
+            <div class="brand"><span aria-hidden="true">∫</span><h1>数学推演台</h1></div>
             <span class="status" id="engineStatus" data-state="loading" role="status">引擎加载中</span>
         </header>
 
@@ -731,6 +740,11 @@
             { label: '三阶行列式', latex: '\\begin{vmatrix}1&2&3\\\\0&4&5\\\\1&0&6\\end{vmatrix}' },
             { label: '矩阵乘法', latex: '\\begin{pmatrix}1&2\\\\3&4\\end{pmatrix}\\begin{pmatrix}0&1\\\\1&0\\end{pmatrix}' },
             { label: '矩阵求逆', latex: '\\begin{pmatrix}2&1\\\\1&2\\end{pmatrix}^{-1}' },
+            { label: '第二类换元积分', method: 'inverseSub', latex: '\\int\\frac{1}{1+\\sqrt{x}}\\,dx' },
+            { label: '三角代换积分', method: 'trigSub', latex: '\\int\\sqrt{4-x^2}\\,dx' },
+            { label: '部分分式积分', method: 'partial', latex: '\\int\\frac{1}{x^2-1}\\,dx' },
+            { label: '有理化极限', method: 'rationalize', latex: '\\lim_{x\\to0}\\frac{\\sqrt{1+x}-1}{x}' },
+            { label: '夹逼极限', method: 'squeeze', latex: '\\lim_{x\\to0}x\\sin(\\frac{1}{x})' },
             { label: '换元积分', method: 'substitution', latex: '\\int 2x\\cos(x^2)\\,dx' },
             { label: '分部积分', method: 'parts', latex: '\\int_0^1 x e^x\\,dx' },
             { label: '洛必达极限', method: 'hopital', latex: '\\lim_{x\\to0}\\frac{1-\\cos x}{x^2}' },
@@ -759,7 +773,7 @@
         function escapeHtml(s) { return String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c])); }
         function tryKatex(latex, display = false) {
             if (!window.katex) return null;
-            try { return window.katex.renderToString(latex, { displayMode: display, throwOnError: true }); }
+            try { return window.katex.renderToString(latex, { displayMode: display, throwOnError: true, strict: false }); }
             catch (e) { return null; }
         }
         function katexHTML(latex, display = false) {
@@ -933,11 +947,16 @@
                 Number.isSafeInteger(right[3]) && right[3] >= right[2] && MC.polyFromAst(left, right[1])?.length === 2) {
                 options.pair = '倒序相加法';
             } else if (op === 'Integrate') {
-                options.substitution = '换元法';
+                options.substitution = '第一类换元法（凑微分）';
+                options.inverseSub = '第二类换元法';
+                options.trigSub = '三角代换';
+                options.partial = '部分分式法';
                 options.parts = '分部积分法';
                 const bounds = Array.isArray(right) ? right.slice(2, 4) : ast.slice(3, 5);
                 if (bounds.length === 2 && bounds.every(v => !isNothing(v))) options.numeric = '数值积分';
             } else if (op === 'Limit') {
+                options.rationalize = '有理化';
+                options.squeeze = '夹逼定理';
                 options.hopital = '洛必达法则';
                 options.equivalent = '等价无穷小';
                 options.taylor = '泰勒展开';
@@ -967,13 +986,14 @@
             method.disabled = method.length === 1;
         }
         function updateProbe() {
-            const curves = (grapher.plotData?.layers ?? []).filter(layer => typeof layer.fn === 'function' && layer.visible !== false);
+            const curves = (grapher.plotData?.layers ?? []).filter(layer => !layer.guide && typeof layer.fn === 'function' && layer.visible !== false);
             $('probe').hidden = !curves.length;
             const x = $('probeX').valueAsNumber;
             $('probeY').textContent = Number.isFinite(x) ? curves.map((layer, i) => {
+                if (layer.values) return layer.name + '　y ≈ ' + (layer.values(x).map(v=>Number(v.toPrecision(8))).join('，') || '无定义');
                 let value;
                 try { value = layer.fn(x); } catch { value = NaN; }
-                return (layer.name || '曲线 ' + (i + 1)) + ' ≈ ' + (Number.isFinite(value) ? MC.fmt(value) : '无定义');
+                return (layer.name || '曲线 ' + (i + 1)) + ' ≈ ' + (Number.isFinite(value) ? Number(value.toPrecision(8)) : '无定义');
             }).join('　') : '输入横坐标查看函数值';
             grapher.probeX = curves.length ? x : NaN;
             grapher.requestRender();
@@ -1089,9 +1109,9 @@
             mathInput.addEventListener('keydown', (e) => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); runCalculation(); }
             });
-            mathInput.value = EXAMPLES[0].latex;
+            mathInput.value = '';
             updateAST();
-            runCalculation(true);
+            clearOutput();
             calcBtn.addEventListener('click', runCalculation);
 
             copyBtn.addEventListener('click', async () => {

@@ -1857,12 +1857,118 @@ function plotLayersForIntegral(varName, integrandFn, primitiveFn) {
     return layers;
 }
 
-/**
- * 积分求解器导出主入口 (支持不定积分、定积分与反常积分)
- */
+// 第二类换元始终先求原函数并回代，定积分随后仍用原变量的上下限。
+function changeVariable(expr, x, method, ce, steps) {
+    const show = a => cleanMathLatex(ce.box(a).toLatex());
+    const t = x === 't' ? 'u' : 't';
+    const reciprocal = expr?.[0] === 'Divide' && expr[1] === 1;
+    const base = reciprocal ? expr[2] : expr;
+    const radical = base?.[0] === 'Sqrt';
+    const p = MC.polyFromAst(radical ? base[1] : base, x);
+    if (radical && p?.length===3 && p[0]>0 && p[1]===0 && p[2]===1) {
+        const a2 = MC.numAst(p[0]), a = ['Sqrt',a2], A = show(a), B = show(a2);
+        const sec = '\\sec '+t, tan = '\\tan '+t;
+        steps.push({title:'三角代换，用正切的平方关系化简根式',kind:'method',
+            latex:x+'='+A+tan+',\\quad -\\frac{\\pi}{2}<'+t+'<\\frac{\\pi}{2}'});
+        steps.push({title:'区间内正割为正，代入根式与微分',
+            latex:show(base)+'='+A+sec+',\\quad d'+x+'='+A+'\\sec^2 '+t+'\\,d'+t});
+        if (!reciprocal) {
+            steps.push({title:'对正割的三次幂分部积分，取正割为第一因子',
+                latex:'I='+B+'J,\\quad J=\\int\\sec^3 '+t+'\\,d'+t+'='+sec+tan+'-\\int '+sec+'('+ '\\sec^2 '+t+'-1)\\,d'+t});
+            steps.push({title:'两边同时加上原积分，得到降幂关系',latex:'2J='+sec+tan+'+\\int '+sec+'\\,d'+t});
+        }
+        steps.push({title:'分子分母同乘正割与正切之和，凑出对数的微分',
+            latex:'\\int '+sec+'\\,d'+t+'=\\int\\frac{d('+sec+'+'+tan+')}{'+sec+'+'+tan+'}=\\ln('+sec+'+'+tan+')'});
+        const sum=['Divide',['Add',base,x],a];
+        steps.push({title:'按代换关系回代',latex:sec+'+'+tan+'='+show(sum)});
+        const log=['Ln',sum];
+        return ce.box(reciprocal ? log : ['Divide',['Add',['Multiply',x,base],['Multiply',a2,log]],2]);
+    }
+    if (p?.length === 3 && p[0] > 0 && p[1] === 0 &&
+        ((radical && p[2] === -1) || (!radical && reciprocal && p[2] === 1))) {
+        const a2 = MC.numAst(p[0]), a = ['Sqrt', a2];
+        const A = show(a), B = show(a2);
+        const angle = [radical ? 'Arcsin' : 'Arctan', ['Divide', x, a]];
+        const trig = radical ? '\\sin ' : '\\tan ';
+        steps.push({ title: '三角代换，取反函数的主值区间', kind: 'method',
+            latex: x+'='+A+trig+t+',\\quad -\\frac{\\pi}{2}<'+t+'<\\frac{\\pi}{2}' });
+        steps.push({ title: radical ? '区间内余弦为正，开方时取正号' : '用正切的平方关系消去分母',
+            latex: show(base)+'='+ (radical ? A+'\\cos ' : B+'\\sec^2 ')+t+',\\quad d'+x+'='+A+(radical ? '\\cos ' : '\\sec^2 ')+t+'\\,d'+t });
+        if (reciprocal) {
+            const k = radical ? '' : '\\frac{1}{'+A+'}';
+            steps.push({ title: '约去相同因子，积分后回代', latex: 'I='+k+'\\int d'+t+'='+k+t+',\\quad '+t+'='+show(angle) });
+            return ce.box(radical ? angle : ['Divide', angle, a]);
+        }
+        steps.push({ title: '用二倍角公式降幂再积分',
+            latex: 'I='+B+'\\int\\cos^2 '+t+'\\,d'+t+'=\\frac{'+B+'}{2}\\int(1+\\cos 2'+t+')\\,d'+t+'=\\frac{'+B+'}{2}('+t+'+\\sin '+t+'\\cos '+t+')' });
+        steps.push({ title: '把角度和三角函数换回原变量', latex: t+'='+show(angle)+',\\quad \\sin '+t+'\\cos '+t+'=\\frac{'+x+show(base)+'}{'+B+'}' });
+        return ce.box(['Divide', ['Add', ['Multiply', x, base], ['Multiply', a2, angle]], 2]);
+    }
+    if (method === 'trigSub') return null;
+    // 根式为 sqrt(ax+b) 时，把 x 及微分同时改写为 t 的多项式。
+    function findRoot(node) {
+        if (!Array.isArray(node)) return;
+        if (node[0] === 'Sqrt' && MC.polyFromAst(node[1], x)?.length === 2) return node;
+        for (const child of node.slice(1)) {
+            const root = findRoot(child);
+            if (root) return root;
+        }
+    }
+    const root = findRoot(expr);
+    if (!root || MC.freeSymbols(expr).has(t) || (method === 'auto' && base === root)) return null;
+    const [b,a] = MC.polyFromAst(root[1], x);
+    const sub = MC.polyToAst([-b/a, 0, 1/a], t);
+    const dx = ['Multiply', MC.numAst(2/a), t];
+    function replace(node) {
+        if (!Array.isArray(node)) return node === x ? sub : node;
+        if (JSON.stringify(node) === JSON.stringify(root)) return t;
+        return [node[0], ...node.slice(1).map(replace)];
+    }
+    const r = MC.ratFromAst(['Multiply', replace(expr), dx], t);
+    if (!r) return null;
+    const {n,d} = MC.reduceRat(r);
+    const ir = d.length === 1 ? { ast: MC.polyAntiderivativeAst(MC.pScale(n,1/d[0]),t), steps: [] } : MC.integrateRational(n,d,t);
+    if (!ir) return null;
+    steps.push({ title: '第二类换元，取非负的新变量消去根式', kind: 'method',
+        latex: t+'='+show(root)+'\\ge0,\\quad '+x+'='+show(sub)+',\\quad d'+x+'='+show(dx)+'\\,d'+t });
+    steps.push({ title: '代入并整理成有理函数', latex: 'I=\\int\\left('+show(['Divide',MC.polyToAst(n,t),MC.polyToAst(d,t)])+'\\right)\\,d'+t });
+    steps.push(...ir.steps, { title: '逐项积分，再代回根式', latex: 'I='+show(ir.ast)+',\\quad '+t+'='+show(root) });
+    return ce.box(ir.ast).subs({[t]:root});
+}
+
 function selectedPrimitive(expr, x, method, ce, steps, bounds) {
     _integrationDepth = 0;
     if (method === 'numeric') return null;
+    if ((!method || method === 'auto') && expr?.[0] === 'Divide') {
+        const n = MC.polyFromAst(expr[1],x), d = MC.polyFromAst(expr[2],x);
+        const derivative = d && MC.pDeriv(d);
+        if (n && d?.length>1 && n.length===derivative.length) {
+            const ratio=n.at(-1)/derivative.at(-1);
+            if (ratio && n.every((v,i)=>v===ratio*derivative[i])) {
+                const u=x==='u'?'t':'u', factor=ratio===1?'':MC.fmt(ratio);
+                steps.push({title:'分子与分母的导数成比例，直接凑微分',kind:'method',
+                    latex:u+'='+ce.box(expr[2]).toLatex()+',\\quad d'+u+'=('+MC.polyLatex(derivative,x)+')\\,d'+x});
+                steps.push({title:'在分母不为零的区间内积分，再回代',latex:'I='+factor+'\\int\\frac{d'+u+'}{'+u+'}='+factor+'\\ln|'+u+'|'});
+                return ce.box(['Multiply',MC.numAst(ratio),['Ln',['Abs',expr[2]]]]);
+            }
+        }
+        if (n?.length===1 && d?.length===3 && d[0]>0 && d[1]===0 && d[2]===1) {
+            const a=['Sqrt',MC.numAst(d[0])];
+            steps.push({title:'直接套用反正切积分公式',kind:'method',latex:'\\int\\frac{d'+x+'}{a^2+'+x+'^2}=\\frac1a\\arctan\\frac{'+x+'}{a}+C,\\quad a='+ce.box(a).toLatex()});
+            return ce.box(['Multiply',['Divide',expr[1],a],['Arctan',['Divide',x,a]]]);
+        }
+    }
+    if (method === 'partial') {
+        const r = MC.ratFromAst(expr,x);
+        const ir = r && MC.integrateRational(r.n,r.d,x);
+        if (!ir || !ir.steps.length) return null;
+        steps.push(...ir.steps);
+        return ce.box(ir.ast);
+    }
+    if (['inverseSub','trigSub'].includes(method) || ((!method || method === 'auto') && JSON.stringify(expr).includes('"Sqrt"'))) {
+        const result = changeVariable(expr,x,method || 'auto',ce,steps);
+        if (result || (method && method !== 'auto')) return result;
+    }
     if (method === 'substitution') {
         const result = integrateBySubstitution(expr, x, ce, bounds);
         if (!result) return null;
@@ -1892,6 +1998,7 @@ function selectedPrimitive(expr, x, method, ce, steps, bounds) {
     return isUnevaluatedIntegral(result) ? null : result;
 }
 
+/** 不定积分、定积分与反常积分。 */
 export function solveIntegral({ targetExpr, variable, lower, upper, isDefinite, conditionExpr, method }, ce) {
     const { expr: cleanExpr, inferredVar } = unwrapAST(targetExpr);
     const varName = inferredVar || variable || 'x';
@@ -1900,7 +2007,7 @@ export function solveIntegral({ targetExpr, variable, lower, upper, isDefinite, 
     const integrandFn = buildMathFunction(cleanExpr, varName, ce);
 
     function unavailable() {
-        const reason = method === 'parts' ? '未找到能化简余项的分部组合' : '未找到能消去原变量的有效代换';
+        const reason = method === 'partial' ? '需要可分解的有理分式' : method === 'parts' ? '未找到能化简余项的分部组合' : '未找到能消去原变量的有效代换';
         steps.push({ title: reason + '，可改用自动选择', latex: integrandLatex, kind: 'warn' });
         return formatOutput({ resultLatex: '\\text{' + reason + '}', steps,
             plotData: { layers: plotLayersForIntegral(varName, integrandFn, null), points: [] } });
@@ -1961,6 +2068,15 @@ export function solveIntegral({ targetExpr, variable, lower, upper, isDefinite, 
     let singular = [];
     if (isFinite(lo) && isFinite(hi) && hi > lo) {
         const scan = MC.scanRoots(integrandFn, lo, hi, 3000);
+        // 数值求积会跳过非有限样本，不能把整段无定义误当作零面积。
+        const cuts = [lo,...scan.edges.filter(p=>p>lo && p<hi),hi].sort((a,b)=>a-b);
+        for (let i=1;i<cuts.length;i++) {
+            const a=cuts[i-1], b=cuts[i];
+            if (b>a && [.25,.5,.75].every(t=>!Number.isFinite(integrandFn(a+(b-a)*t)))) {
+                steps.push({title:'区间内部连续多次取样均无实数值，停止数值求积',kind:'warn',latex:MC.fmt(a)+'<'+varName+'<'+MC.fmt(b)});
+                return formatOutput({resultLatex:'\\text{无法在此区间计算实数积分}',steps,plotData:{layers:plotLayersForIntegral(varName,integrandFn,null),points:[]}});
+            }
+        }
         singular = scan.poles.filter(p => p >= lo - 1e-9 && p <= hi + 1e-9);
         // 端点本身无定义
         [lo, hi].forEach(e => { if (!isFinite(integrandFn(e)) && !singular.some(p => Math.abs(p - e) < 1e-6)) { const near = Math.abs(integrandFn(e + (e === lo ? 1 : -1) * 1e-7)); if (near > 1e5) singular.push(e); } });
@@ -2289,6 +2405,81 @@ function quotientLimit(expr, x, point, arrow, method, ce, steps, buildPlot) {
     return fail('六阶以内未找到分母的非零主项');
 }
 
+// 只在能够证明上界趋零或共轭因子非零时使用解析变形。
+function elementaryLimit(expr, x, pt, arrow, method, ce, steps, buildPlot) {
+    const tex = a => cleanMathLatex(ce.box(a).toLatex());
+    const lim = '\\lim_{'+arrow+'}';
+    const finite = Number.isFinite(pt.num);
+    const finish = ast => {
+        const result = ce.box(ast).evaluate().simplify();
+        const v = toNumber(result.json,ce);
+        if (!Number.isFinite(v)) return null;
+        steps.push({ title: '得到极限', latex: 'L='+result.toLatex() });
+        return formatOutput({resultLatex:withApprox(result.toLatex(),v),steps,plotData:buildPlot(v,'finite')});
+    };
+    if (method !== 'rationalize') {
+        let bounded = false;
+        function envelope(a) {
+            if (['Sin','Cos'].includes(a?.[0]) && MC.ratFromAst(a[1],x)) {
+                bounded = true;
+                return 1;
+            }
+            if (a?.[0] === 'Multiply') return ['Multiply',...a.slice(1).map(envelope)];
+            if (a?.[0] === 'Divide') return ['Divide',envelope(a[1]),a[2]];
+            if (a?.[0] === 'Negate') return ['Negate',envelope(a[1])];
+            return a;
+        }
+        const bound = envelope(expr);
+        const r = bounded && MC.ratFromAst(bound,x);
+        if (r && MC.pDeg(r.d) >= 0) {
+            const {n,d} = MC.reduceRat(r);
+            if (finite ? MC.pEval(n,pt.num) === 0 && MC.pEval(d,pt.num) !== 0 : MC.pDeg(n) < MC.pDeg(d)) {
+                const upper = '\\left|'+tex(['Divide',MC.polyToAst(n,x),MC.polyToAst(d,x)])+'\\right|';
+                steps.push({title:'正弦和余弦有界，对原式整体取绝对值',kind:'method',
+                    latex:'0\\le\\left|'+tex(expr)+'\\right|\\le '+upper});
+                steps.push({title:finite?'上界约简后代入得零，由夹逼定理得证':'上界分子的次数低于分母，由夹逼定理得证',latex:lim+upper+'=0'});
+                return finish(0);
+            }
+        }
+    }
+    if (method === 'squeeze') return null;
+    const quotient = expr?.[0] === 'Divide';
+    for (const index of quotient ? [1,2] : [0]) {
+        const diff = index ? expr[index] : expr;
+        if (diff?.[0] !== 'Add' || diff.length !== 3) continue;
+        const root = diff.slice(1).find(a=>a?.[0] === 'Sqrt');
+        if (!root) continue;
+        const other = diff[1] === root ? diff[2] : diff[1];
+        const b = ce.box(['Negate',other]).simplify().json;
+        const conj = ['Add',root,b];
+        const square = a => a?.[0] === 'Sqrt' ? a[1] : ['Power',a,2];
+        const delta = ['Subtract',root[1],square(b)];
+        const p = MC.polyFromAst(delta,x);
+        if (!p) continue;
+        const identity = {title:'有理化，用共轭式把根式之差化为平方差',kind:'method',
+            latex:'('+tex(diff)+')('+tex(conj)+')='+MC.polyLatex(p,x)};
+        if (!quotient && pt.num === Infinity && b === x && p.length <= 2) {
+            const scaled = '1+\\frac{'+MC.polyLatex(p,x)+'}{'+x+'^2}';
+            steps.push(identity,{title:'趋于正无穷时自变量为正，分子分母同除以自变量',
+                latex:'L='+lim+'\\frac{'+MC.polyLatex(p,x)+'}{'+tex(conj)+'}='+lim+'\\frac{('+MC.polyLatex(p,x)+')/'+x+'}{\\sqrt{'+scaled+'}+1}'});
+            return finish(MC.numAst((p[1]||0)/2));
+        }
+        if (!finite || !quotient || MC.pEval(p,pt.num)!==0) continue;
+        const q = MC.polyFromAst(expr[3-index],x);
+        const at = a=>ce.box(a).subs({[x]:pt.ast}).evaluate().simplify().json;
+        if (!q || MC.pDeg(q)<1 || MC.pEval(q,pt.num)!==0 || !(toNumber(at(root),ce)>0) ||
+            !(toNumber(at(b),ce)>0) || MC.pDeg(p)<1) continue;
+        const {n,d} = MC.reduceRat(index===1 ? {n:p,d:q} : {n:q,d:p});
+        if (!MC.pEval(d,pt.num)) continue;
+        const N=MC.polyToAst(n,x), D=MC.polyToAst(d,x);
+        const reduced = index===1 ? ['Divide',N,['Multiply',D,conj]] : ['Divide',['Multiply',N,conj],D];
+        steps.push(identity,{title:'共轭因子在附近非零，同乘后约去公因子',latex:'L='+lim+tex(reduced)},
+            {title:'约分后的分母极限非零，直接代入',latex:'L='+tex(at(reduced))});
+        return finish(at(reduced));
+    }
+    return null;
+}
+
 export function solveLimit({ targetExpr, variable, targetValue, conditionExpr, direction, method }, ce) {
     const { expr: cleanExpr, inferredVar } = unwrapAST(targetExpr);
     const varName = inferredVar || variable || 'x';
@@ -2320,6 +2511,12 @@ export function solveLimit({ targetExpr, variable, targetValue, conditionExpr, d
         return quotientLimit(cleanExpr, varName, pt, arrow, method, ce, steps, buildPlot);
     }
 
+    const elementary = () => elementaryLimit(cleanExpr,varName,pt,arrow,method,ce,[...steps],buildPlot);
+    if (method === 'squeeze' || method === 'rationalize') {
+        const reason = method === 'squeeze' ? '未找到趋于零的振荡上界' : '未找到可约分的共轭根式';
+        return elementary() || formatOutput({ resultLatex: '\\text{'+reason+'}', steps, plotData: buildPlot(null,'unknown') });
+    }
+
     // 1) 直接代入（连续点）
     if (isFinite(pt.num) && side === 'both') {
         try {
@@ -2333,12 +2530,16 @@ export function solveLimit({ targetExpr, variable, targetValue, conditionExpr, d
         } catch (e) { /* 继续 */ }
     }
 
+    const simple = elementary();
+    if (simple) return simple;
     // 2) 未定式判别与洛必达
     const form = classifyIndeterminate(cleanExpr, varName, pt.num);
     if (cleanExpr?.[0] === 'Divide') {
-        const trial = [...steps];
-        try {
-            const proof = quotientLimit(cleanExpr, varName, pt, arrow, 'hopital', ce, trial, buildPlot);
+        const numerator = cleanExpr[1];
+        const cancellation = numerator?.[0] === 'Add' && numerator.length > 3;
+        const strategies = cancellation ? ['cancel','taylor','hopital'] : ['cancel','equivalent','hopital','taylor'];
+        for (const strategy of strategies) try {
+            const proof = quotientLimit(cleanExpr, varName, pt, arrow, strategy, ce, [...steps], buildPlot);
             if (!proof.resultLatex.includes('\\text{')) return proof;
         } catch { /* 未能验证解析条件，继续使用原有数值路径 */ }
     }
@@ -2568,9 +2769,13 @@ export function solveEquation({ lhs, rhs, variable, conditionExpr, method }, ce)
     }
     steps.push({ title: '得到方程的解', latex: resultLatex });
 
+    // 一边是常数时画移项后的零点，只有两边都随自变量变化时才比较两条曲线。
+    const compare = MC.containsSymbol(cL,variable) && MC.containsSymbol(cR,variable);
+    const plotFn = compare ? fL : x=>fL(x)-fR(x);
+    const plotExpr = compare ? cL : ['Subtract',cL,cR];
     const rootPoints = valid.map(v => ({
-        layerId: 'lhs', x: v.val, y: fL(v.val),
-        label: `实根 (${rootLatex(v.val)})`, name: '方程实根', latex: `\\left(${rootLatex(v.val)}, ${rootLatex(fL(v.val))}\\right)`, style: 'solid', color: '#22c55e'
+        layerId: 'lhs', x: v.val, y: compare ? fL(v.val) : 0,
+        label: `实根 (${rootLatex(v.val)})`, name: '方程实根', latex: `\\left(${rootLatex(v.val)}, ${rootLatex(compare ? fL(v.val) : 0)}\\right)`, style: 'solid', color: '#22c55e'
     }));
     const discardedPoints = discarded.map(d => ({
         layerId: 'lhs', x: d.val, y: 0, label: `增根 (${rootLatex(d.val)}): ${d.reason}`, name: '舍去增根',
@@ -2578,9 +2783,9 @@ export function solveEquation({ lhs, rhs, variable, conditionExpr, method }, ce)
     }));
     const plotData = {
         layers: [
-            { id: 'lhs', label: 'LHS', name: '左侧', latex: `${cleanMathLatex(ce.box(cL).toLatex())}`, color: '#38bdf8', visible: true, fn: fL },
-            { id: 'rhs', label: 'RHS', name: '右侧', latex: `${cleanMathLatex(ce.box(cR).toLatex())}`, color: '#f43f5e', dash: [4, 4], visible: true, fn: fR }
-        ],
+            { id: 'lhs', label: 'LHS', name: '函数', latex: `y=${cleanMathLatex(ce.box(plotExpr).toLatex())}`, color: '#38bdf8', visible: true, fn: plotFn },
+            { id: 'rhs', label: 'RHS', name: '比较函数', latex: `y=${cleanMathLatex(ce.box(cR).toLatex())}`, color: '#f43f5e', dash: [4, 4], visible: true, fn: fR }
+        ].filter(layer => layer.id !== 'rhs' || compare),
         points: [...rootPoints.filter(p => isFinite(p.y)), ...discardedPoints]
     };
     return formatOutput({ resultLatex, steps, plotData });
@@ -2809,15 +3014,48 @@ export function solveImplicitCurve({ lhs, rhs, vars }, ce) {
     if (isConic) {
         const [A, B, C, D, E, G] = co;
         const disc = B * B - 4 * A * C;
-        steps.push({ title: '拟合为二次曲线 Ax² + Bxy + Cy² + Dx + Ey + F = 0', latex: `A=${MC.fmt(A)},\\; B=${MC.fmt(B)},\\; C=${MC.fmt(C)},\\; D=${MC.fmt(D)},\\; E=${MC.fmt(E)},\\; F=${MC.fmt(G)}` });
+        steps.push({ title: '按 $Ax^2 + Bxy + Cy^2 + Dx + Ey + F = 0$ 确定系数', latex: `A=${MC.fmt(A)},\\; B=${MC.fmt(B)},\\; C=${MC.fmt(C)},\\; D=${MC.fmt(D)},\\; E=${MC.fmt(E)},\\; F=${MC.fmt(G)}` });
         let kind = disc < -1e-9 ? '椭圆（或圆、点、空集）' : (Math.abs(disc) <= 1e-9 ? '抛物线（或退化为直线）' : '双曲线（或一对相交直线）');
-        steps.push({ title: `判别式 B^2 - 4AC = ${MC.fmt(disc)}，曲线类型：${kind}`, latex: `B^2 - 4AC = ${MC.fmt(disc)}` });
+        steps.push({ title: `由判别式判断曲线类型为${kind}`, latex: `B^2 - 4AC = ${MC.fmt(disc)}` });
         if (Math.abs(B) < 1e-9 && Math.abs(A - C) < 1e-9 && Math.abs(A) > 1e-9) {
             const cx = -D / (2 * A), cy = -E / (2 * A), r2 = cx * cx + cy * cy - G / A;
             if (r2 > 1e-9) {
                 steps.push({ title: '配方得圆的标准方程', latex: `(${vx} ${cx >= 0 ? '-' : '+'} ${MC.fmt(Math.abs(cx))})^2 + (${vy} ${cy >= 0 ? '-' : '+'} ${MC.fmt(Math.abs(cy))})^2 = ${MC.fmt(r2)}` });
                 resultLatex = `\\text{圆: 圆心 } (${MC.fmt(cx)}, ${MC.fmt(cy)}),\\; \\text{半径 } ${MC.recognize(Math.sqrt(r2))?.latex || MC.fmt(Math.sqrt(r2))}`;
             }
+        }
+        // 配方得到 x=cx+h cos θ, y=cy+m h cos θ+k sin θ。共享同一闭合路径和图例。
+        if (disc < -1e-9) {
+            const cx = (2*C*D-B*E)/disc, cy = (2*A*E-B*D)/disc;
+            const k2 = -F2(cx,cy)/C;
+            const name = Math.abs(B)<1e-9 && Math.abs(A-C)<1e-9 ? '圆' : '椭圆';
+            const points = [], layers = [];
+            function mark(x,y,label) {
+                const old = points.find(p=>Math.hypot(p.x-x,p.y-y)<1e-9);
+                if (old) { old.name = '原点'; return; }
+                points.push({x,y,layerId:'conic',name:label,label,latex:'\\left('+rootLatex(x)+','+rootLatex(y)+'\\right)',color:'#22c55e'});
+            }
+            if (k2>0) {
+                const k = Math.sqrt(k2), h = 2*Math.abs(C)*k/Math.sqrt(-disc), m = -B/(2*C);
+                const values = x => {
+                    const dx = x-cx, offset = 1-(dx/h)**2;
+                    if (offset < -1e-12) return [];
+                    const y = cy+m*dx, dy = k*Math.sqrt(Math.max(0,offset));
+                    return dy > 1e-9 ? [y+dy,y-dy] : [y || 0];
+                };
+                layers.push({id:'conic',name,label:name,latex:eqTex,visible:true,color:'#38bdf8',
+                    ellipse:{cx,cy,h,k,m},values,fn:x=>values(x)[0]??NaN});
+                values(0).forEach(y=>mark(0,y,'Y轴交点'));
+                const det = D*D-4*A*G;
+                if (det>=0) for (const sign of [-1,1]) mark((-D+sign*Math.sqrt(det))/(2*A),0,'X轴交点');
+                steps.push({title:'配方确定中心，沿整条闭合曲线绘图',latex:'O=('+MC.fmt(cx)+','+MC.fmt(cy)+')'});
+                if (points.length) steps.push({title:'分别令横坐标或纵坐标为零，求与坐标轴的交点',latex:points.map(p=>p.latex).join(',\\quad ')});
+            } else {
+                if (k2===0) mark(cx,cy,'退化点');
+                resultLatex = k2===0 ? points[0].latex : '\\varnothing';
+                steps.push({title:'配方后判断实点是否存在',latex:resultLatex});
+            }
+            return formatOutput({resultLatex,steps,plotData:{layers,points}});
         }
     }
     const br = implicitBranches(F2);
@@ -2842,6 +3080,14 @@ export function solveFunctionDeclaration({ name, expr, conditionExpr }, ce) {
 
     steps.push({ title: '识别为显函数表达式', latex: `y = f(${v}) = ${exprLatex}` });
 
+    if (!free.size && Number.isFinite(fn(0))) {
+        const y = fn(0);
+        steps.push({title:y===0?'图像与横轴重合，纵轴交点是原点':'水平直线不与横轴相交，令横坐标为零得到纵轴交点',latex:'(0,'+exprLatex+')'});
+        return formatOutput({resultLatex:'y='+exprLatex,steps,plotData:{
+            layers:[{id:'f',name:'常函数',latex:'y='+exprLatex,fn}],
+            points:[{layerId:'f',x:0,y,name:'Y轴交点',latex:'(0,'+exprLatex+')'}]
+        }});
+    }
     // 定义域
     const scan = MC.scanRoots(fn, -10, 10, 6000);
     if (scan.poles.length || scan.edges.length) {
@@ -3013,7 +3259,7 @@ export function solveODE({ lhs, rhs, conditionExpr }, ce) {
         const restC = constValue(rest.json);
         if (v2 && v1 !== null && v0 !== null && (restC !== null)) {
             const charPoly = [v0, v1, v2];
-            steps.push({ title: '常系数线性方程：写出特征方程 a r^2 + b r + c = 0', latex: `${MC.polyLatex(charPoly, 'r')} = 0` });
+            steps.push({ title: '常系数线性方程：写出特征方程 $a r^2 + b r + c = 0$', latex: `${MC.polyLatex(charPoly, 'r')} = 0` });
             const rr = MC.polyRoots(charPoly).roots;
             let homog, desc;
             if (rr.length === 1) {

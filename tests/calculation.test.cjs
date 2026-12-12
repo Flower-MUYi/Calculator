@@ -16,6 +16,12 @@ async function route(ast) {
             return {
                 json,
                 toLatex: () => math.astToLatex(json),
+                subs(bindings) {
+                    function replace(a) {
+                        return Array.isArray(a) ? [a[0],...a.slice(1).map(replace)] : bindings[a] ?? a;
+                    }
+                    return ce.box(replace(json));
+                },
                 simplify() { return this; },
                 evaluate() { return this; }
             };
@@ -91,4 +97,64 @@ test('finite-window inequalities verify boundaries and keep valid isolated endpo
     assert.deepEqual(segment, [{ l: 0, r: 1, lc: false, rc: false }]);
     const isolated = solveSignIntervals(x => x - 1, '>=', [1], [], [], window);
     assert.deepEqual(isolated, [{ l: 1, r: 1, lc: true, rc: true, point: true }]);
+});
+
+test('closed conics use one layer and retain both ordinates and axis contacts', async () => {
+    const {plotData} = await route(['Equal',['Add',['Power','x',2],['Power','y',2]],9]);
+    assert.equal(plotData.layers.length,1);
+    assert.deepEqual(plotData.layers[0].values(0),[3,-3]);
+    assert.deepEqual(plotData.layers[0].values(3),[0]);
+    assert.equal(plotData.points.length,4);
+    const {computeSmartView} = await import('../grapher.js');
+    const view = computeSmartView(plotData,330,450);
+    assert.equal(view.sx,view.sy);
+});
+
+test('partial fractions preserve coefficients for non-monic denominators', async () => {
+    const math = await MC;
+    const F = math.compileAST(math.integrateRational([1],[-8,0,2]).ast,'x');
+    for (const x of [-3,0,1,5]) {
+        const derivative=(F(x+1e-5)-F(x-1e-5))/2e-5;
+        assert.ok(Math.abs(derivative-1/(2*x*x-8))<1e-8);
+    }
+});
+
+test('automatic trig substitutions differentiate back to the integrand', async () => {
+    for (const sign of [-1,1]) {
+        const root=['Sqrt',['Add',9,['Multiply',sign,['Power','x',2]]]];
+        for (const integrand of [root, ['Divide',1,root]]) {
+            const output=await route(['Integrate',integrand,'x']);
+            assert.ok(output.steps.some(s=>s.title.includes('三角代换')));
+            const [f,F]=output.plotData.layers;
+            for (const x of [-2,0,1.3]) {
+                assert.ok(Math.abs((F.fn(x+1e-5)-F.fn(x-1e-5))/2e-5-f.fn(x))<1e-7);
+            }
+        }
+    }
+});
+
+test('definite integration does not silently discard a non-real subinterval', async () => {
+    const expr=['Sqrt',['Subtract',4,['Power','x',2]]];
+    const output=await route(['Integrate',expr,['Limits','x',0,3]]);
+    assert.match(output.resultLatex,/无法在此区间/);
+});
+
+test('automatic limits use a vanishing bound or the conjugate', async () => {
+    const oscillation=['Multiply',['Power','x',2],['Cos',['Divide',1,'x']]];
+    const radical=['Divide',['Add',['Sqrt',['Add','x',4]],-2],'x'];
+    for (const [expr,method,value] of [[oscillation,'夹逼',0],[radical,'有理化',.25]]) {
+        const output=await route(['Limit',['Function',expr,'x'],0]);
+        assert.ok(output.steps.some(s=>s.title.includes(method)),output.resultLatex);
+        assert.equal(output.plotData.points[0].y,value);
+    }
+});
+
+test('second substitution returns a primitive in the original variable', async () => {
+    const expr=['Divide',1,['Add',1,['Sqrt',['Add',['Multiply',3,'x'],1]]]];
+    const output=await route(['Integrate',expr,'x']);
+    assert.ok(output.steps.some(s=>s.title.includes('第二类换元')));
+    const [f,F]=output.plotData.layers;
+    for (const x of [0,1,3]) {
+        assert.ok(Math.abs((F.fn(x+1e-5)-F.fn(x-1e-5))/2e-5-f.fn(x))<1e-7);
+    }
 });

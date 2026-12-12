@@ -103,6 +103,11 @@ function quantile(sorted, q) {
  */
 export function computeSmartView(plotData, width, height) {
     const layers = (plotData.layers || []).filter(l => l.visible !== false);
+    if (layers.length === 1 && layers[0].ellipse) {
+        const {cx,cy,h,k,m} = layers[0].ellipse;
+        const scale = .39*Math.min(width/h,height/Math.hypot(k,m*h));
+        return {cx,cy,sx:scale,sy:scale};
+    }
     const fnLayers = layers.filter(l => typeof l.fn === 'function' && l.vline === undefined);
     const points = (plotData.points || []).filter(p => isFinite(p.x) && isFinite(p.y));
     const areas = plotData.areas || [];
@@ -644,7 +649,7 @@ export class InteractiveGrapher {
     // ---------- 数据 ----------
     getVisiblePoints() {
         const stat = (this.plotData.points || []).filter(p => this.isLayerVisible(p.layerId));
-        return [...stat, ...(this.detectedIntersections || [])];
+        return [...stat, ...(this.detectedIntersections || []), ...(this.axisPoints || [])];
     }
 
     isLayerVisible(layerId) {
@@ -702,31 +707,55 @@ export class InteractiveGrapher {
         });
     }
 
+    addAxisPoint(x,y,name) {
+        if (this.getVisiblePoints().some(p=>Math.hypot(p.x-x,p.y-y)<1e-7)) return;
+        this.axisPoints.push({x,y,name,label:name,latex:'\\left('+formatCoord(x)+','+formatCoord(y)+'\\right)',style:'solid',color:'#22c55e'});
+    }
+
     detectIntersections() {
         this.detectedIntersections = [];
         const layers = (this.plotData.layers || []).filter(l => l.visible !== false && typeof l.fn === 'function' && l.vline === undefined && !l.guide);
-        if (layers.length < 2 || !this.width) return;
+        this.axisPoints = [];
+        if (!layers.length || !this.width) return;
+        const axis = {fn:()=>0, name:'X轴'};
+        for (const layer of layers) {
+            if (layer.ellipse) continue; // 已解析求出两个坐标轴的全部交点
+            const y = evaluate(layer.fn,0);
+            if (Number.isFinite(y)) this.addAxisPoint(0,y,'Y轴交点');
+        }
+        layers.push(axis);
 
         const xMin = this.s2x(0), xMax = this.s2x(this.width);
-        const n = 220, step = (xMax - xMin) / n;
+        const n = 480, step = (xMax - xMin) / n;
         if (!(step > 0) || !Number.isFinite(step)) return;
         const sampleX = Array.from({ length: n + 1 }, (_, k) => xMin + k * step);
         const samples = layers.map(l => sampleX.map(x => evaluate(l.fn, x)));
 
         for (let i = 0; i < layers.length; i++) {
             for (let j = i + 1; j < layers.length; j++) {
+                if (layers[i].ellipse || layers[j].ellipse) continue;
                 const f1 = layers[i].fn, f2 = layers[j].fn;
                 let prevDiff = samples[i][0] - samples[j][0];
                 for (let k = 1; k <= n; k++) {
                     const diff = samples[i][k] - samples[j][k], leftDiff = prevDiff;
                     prevDiff = diff;
                     if (!Number.isFinite(leftDiff) || !Number.isFinite(diff) || (leftDiff === 0 && diff === 0)) continue;
-                    if (leftDiff !== 0 && diff !== 0 && (leftDiff < 0) === (diff < 0)) continue;
-
                     let l = sampleX[k - 1], r = sampleX[k];
-                    if (leftDiff === 0) r = l;
+                    if (leftDiff !== 0 && diff !== 0 && (leftDiff < 0) === (diff < 0)) {
+                        // 相切时差值不变号，在局部极小值附近缩小搜索区间。
+                        const prev = samples[i][k-2]-samples[j][k-2];
+                        if (!(Math.abs(prev)>Math.abs(leftDiff) && Math.abs(diff)>=Math.abs(leftDiff))) continue;
+                        l = sampleX[k-2];
+                        const distance = x=>Math.abs(evaluate(f1,x)-evaluate(f2,x));
+                        for (let t=0;t<52;t++) {
+                            const a=l+(r-l)/3, b=r-(r-l)/3;
+                            if (distance(a)<distance(b)) r=b; else l=a;
+                        }
+                        l = r = (l+r)/2;
+                        if (!(distance(l)<1e-10)) continue;
+                    } else if (leftDiff === 0) r = l;
                     else if (diff === 0) l = r;
-                    for (let t = 0; t < 32 && l < r; t++) {
+                    for (let t = 0; t < 48 && l < r; t++) {
                         const mid = l + (r - l) / 2;
                         const md = evaluate(f1, mid) - evaluate(f2, mid);
                         if (!Number.isFinite(md)) { l = r = NaN; break; }
@@ -736,8 +765,12 @@ export class InteractiveGrapher {
                     if (!Number.isFinite(l)) continue;
                     const rx = l + (r - l) / 2, ry = evaluate(f1, rx), otherY = evaluate(f2, rx);
                     // A sign change alone can be a discontinuity, not an intersection.
-                    if (!Number.isFinite(ry) || !Number.isFinite(otherY) || Math.abs(ry) >= 1e6 || Math.abs(ry - otherY) * this.view.sy > 0.05) continue;
-                    if (this.detectedIntersections.some(p => Math.abs(p.x - rx) < step * 0.5 && Math.abs(p.y - ry) < 1e-3)) continue;
+                    if (!Number.isFinite(ry) || !Number.isFinite(otherY) || Math.abs(ry) >= 1e6 || Math.abs(ry - otherY) > 1e-8*(1+Math.abs(ry))) continue;
+                    if (layers[j] === axis) {
+                        this.addAxisPoint(rx,0,'X轴交点');
+                        continue;
+                    }
+                    if (this.detectedIntersections.some(p => Math.abs(p.x - rx) < 1e-7 && Math.abs(p.y - ry) < 1e-7)) continue;
                     const n1 = layers[i].name || layers[i].label, n2 = layers[j].name || layers[j].label;
                     this.detectedIntersections.push({
                         x: rx, y: ry, label: `交点 (${n1} ∩ ${n2})`, name: '曲线交点',
@@ -830,10 +863,10 @@ export class InteractiveGrapher {
         let best = null, bestD = 11;
         for (const layer of (this.plotData.layers || [])) {
             if (layer.visible === false || typeof layer.fn !== 'function' || layer.vline !== undefined || layer.guide) continue;
-            let y; try { y = layer.fn(mx); } catch (err) { continue; }
-            if (typeof y !== 'number' || !isFinite(y)) continue;
-            const d = Math.abs(this.y2s(y) - sy);
-            if (d < bestD) { bestD = d; best = { layer, x: mx, y }; }
+            for (const y of layer.values?.(mx) ?? [evaluate(layer.fn,mx)]) {
+                const d = Math.abs(this.y2s(y) - sy);
+                if (d < bestD) { bestD = d; best = { layer, x: mx, y }; }
+            }
         }
         if (best) {
             this.hoveredPoint = null; this.hoveredCurve = best;
@@ -894,16 +927,17 @@ export class InteractiveGrapher {
         ctx.setLineDash([]);
         for (const layer of this.plotData.layers) {
             if (layer.visible === false || typeof layer.fn !== 'function') continue;
-            let y;
-            try { y = this.y2s(layer.fn(this.probeX)); } catch { continue; }
-            if (!Number.isFinite(y) || y < 0 || y > this.height) continue;
-            ctx.fillStyle = layer.color;
-            ctx.lineWidth = 2;
-            ctx.strokeStyle = '#fff';
-            ctx.beginPath();
-            ctx.arc(x, y, 5, 0, 2 * Math.PI);
-            ctx.fill();
-            ctx.stroke();
+            for (const value of layer.values?.(this.probeX) ?? [evaluate(layer.fn,this.probeX)]) {
+                const y = this.y2s(value);
+                if (!Number.isFinite(y) || y < 0 || y > this.height) continue;
+                ctx.fillStyle = layer.color;
+                ctx.lineWidth = 2;
+                ctx.strokeStyle = '#fff';
+                ctx.beginPath();
+                ctx.arc(x, y, 5, 0, 2 * Math.PI);
+                ctx.fill();
+                ctx.stroke();
+            }
         }
         ctx.restore();
     }
@@ -1093,7 +1127,14 @@ export class InteractiveGrapher {
                     const screenY = this.y2s(evaluate(fn, this.s2x(screenX)));
                     return Math.abs(screenY) <= 1e5 ? screenY : NaN;
                 };
-                cached = { fn, path: sampleCurvePath(this.width, pixelStep, sample, quick) };
+                if (layer.ellipse) {
+                    const {cx,cy,h,k,m} = layer.ellipse;
+                    const circle = new Path2D(), path = new Path2D();
+                    circle.arc(0,0,1,0,2*Math.PI);
+                    circle.closePath();
+                    path.addPath(circle,new DOMMatrix([sx*h,-sy*m*h,0,-sy*k,this.x2s(cx),this.y2s(cy)]));
+                    cached = {fn,path};
+                } else cached = { fn, path: sampleCurvePath(this.width, pixelStep, sample, quick) };
                 this.layerPaths.set(layer, cached);
             }
             const path = cached.path;
@@ -1153,16 +1194,24 @@ export class InteractiveGrapher {
     /** 在特征点旁标注坐标；自动避让，点太多时不标注 */
     drawPointLabels(t) {
         if (t < 1 || this.isDragging || this.viewAnim) return;
-        const pts = (this.plotData.points || []).filter(p => this.isLayerVisible(p.layerId));
+        const pts = this.getVisiblePoints();
         const shown = pts.map(p => ({ p, sx: this.x2s(p.x), sy: this.y2s(p.y) }))
             .filter(o => o.sx > 8 && o.sx < this.width - 8 && o.sy > 8 && o.sy < this.height - 8);
-        if (!shown.length || shown.length > 9) return;
+        if (!shown.length) return;
 
         const ctx = this.ctx;
         ctx.font = `500 11px ui-monospace, "SF Mono", Menlo, Consolas, monospace`;
         ctx.textBaseline = 'middle';
         const taken = [];
+        const bounds = this.canvas.getBoundingClientRect();
+        for (const chip of this.legendContainer?.children || []) {
+            const rect = chip.getBoundingClientRect();
+            taken.push({x:rect.left-bounds.left,y:rect.top-bounds.top,w:rect.width,h:rect.height});
+        }
+        const marked = [];
         shown.forEach(({ p, sx, sy }) => {
+            if (marked.length >= 9 || marked.some(q=>Math.hypot(q.sx-sx,q.sy-sy)<2)) return;
+            marked.push({sx,sy});
             const text = `(${formatCoord(p.x)}, ${formatCoord(p.y)})`;
             const w = ctx.measureText(text).width + 12, h = 18;
             const tries = [[10, -22], [10, 8], [-w - 10, -22], [-w - 10, 8]];
