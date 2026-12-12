@@ -1,3 +1,4 @@
+import { structuredPrimitive } from './primitives.js';
 // solvers.js —— 现代全功能微积分、代数与微分方程分步推导引擎
 import * as MC from './mathcore.js';
 
@@ -401,9 +402,37 @@ export function checkValueDomain(constraints, val, variable, ce) {
 /**
  * 编译高性能快速数学函数 (原生 JS 函数，避免渲染循环中 subs/evaluate 导致卡顿)
  */
+// 相位导数给出视口内的角频率上界，复合乘积按和频估计。
+function frequencyBound(node, x) {
+    if (!Array.isArray(node)) return null;
+    const [op,arg,exponent]=node;
+    if (['Sin','Cos','Tan','Cot','Sec','Csc'].includes(op)) {
+        const p=MC.polyFromAst(arg,x);
+        if (p?.length>1) {
+            const d=MC.pDeriv(p).map(Math.abs);
+            return radius=>MC.pEval(d,radius);
+        }
+    }
+    const children=node.slice(1).map(a=>frequencyBound(a,x)).filter(Boolean);
+    if (!children.length) return null;
+    const factor=op==='Power' && Number.isInteger(exponent) ? Math.max(1,Math.abs(exponent)) : 1;
+    return radius=>factor*children.reduce((sum,f)=>sum+f(radius),0);
+}
+
 export function buildMathFunction(ast, variable, ce) {
     if (ast === undefined || ast === null) return () => NaN;
-    try { return MC.compileAST(ast, variable); } catch (e) { /* 含未知算子：回退到 Compute Engine */ }
+    try {
+        const fn=MC.compileAST(ast,variable);
+        fn.frequencyBound=frequencyBound(ast,variable);
+        if (ast?.[0]==='Sin' || ast?.[0]==='Cos') {
+            const phase=linearArg(ast[1],variable);
+            if (phase?.a) fn.wave={...phase,cosine:ast[0]==='Cos'};
+            if (ast[1]?.[0]==='Divide' && ast[1][2]===variable && Number.isFinite(ast[1][1]) && ast[1][1]!==0) {
+                fn.inverseWave={a:ast[1][1],cosine:ast[0]==='Cos'};
+            }
+        }
+        return fn;
+    } catch (e) { /* 含未知算子：回退到 Compute Engine */ }
 
     function compileNode(node) {
         const { expr } = unwrapAST(node);
@@ -1832,7 +1861,7 @@ function boundLatex(ast, num, ce) {
 /** 用中心差分检验 F' ≈ f，返回 { ok, tested } */
 export function verifyAntiderivative(f, F) {
     let tested = 0, bad = 0;
-    for (const x of [-2.7, -1.9, -1.3, -0.8, -0.35, 0.15, 0.45, 0.85, 1.35, 1.9, 2.6, 3.3]) {
+    for (const x of [-2.7, -1.9, -1.3, -0.8, -0.35, 0.15, 0.45, 0.85, 1.35, 1.9, 2.6, 3.3, -3.7, 4.2, -5.3, 8.1, -10.6, 17.1, -23.8, 46.9]) {
         const h = 1e-5;
         const d = (F(x + h) - F(x - h)) / (2 * h), e = f(x);
         if (!isFinite(d) || !isFinite(e)) continue;
@@ -1939,6 +1968,9 @@ function changeVariable(expr, x, method, ce, steps) {
 function selectedPrimitive(expr, x, method, ce, steps, bounds) {
     _integrationDepth = 0;
     if (method === 'numeric') return null;
+    const structured=structuredPrimitive(expr,x,method,ce,steps);
+    if (structured) return ce.box(structured);
+    if (['reduction','halfAngle','coefficients'].includes(method)) return null;
     if ((!method || method === 'auto') && expr?.[0] === 'Divide') {
         const n = MC.polyFromAst(expr[1],x), d = MC.polyFromAst(expr[2],x);
         const derivative = d && MC.pDeriv(d);
@@ -2007,7 +2039,10 @@ export function solveIntegral({ targetExpr, variable, lower, upper, isDefinite, 
     const integrandFn = buildMathFunction(cleanExpr, varName, ce);
 
     function unavailable() {
-        const reason = method === 'partial' ? '需要可分解的有理分式' : method === 'parts' ? '未找到能化简余项的分部组合' : '未找到能消去原变量的有效代换';
+        const reason = method === 'coefficients' ? '需要多项式、指数与正弦或余弦的乘积（整数系数、线性相位）' :
+            method === 'reduction' ? '需要二次式的倒数幂或多项式除以二次根式' :
+            method === 'halfAngle' ? '需要常数加正弦或余弦的倒数，且常数大于振幅' :
+            method === 'partial' ? '需要可分解的有理分式' : method === 'parts' ? '未找到能化简余项的分部组合' : '未找到能消去原变量的有效代换';
         steps.push({ title: reason + '，可改用自动选择', latex: integrandLatex, kind: 'warn' });
         return formatOutput({ resultLatex: '\\text{' + reason + '}', steps,
             plotData: { layers: plotLayersForIntegral(varName, integrandFn, null), points: [] } });
@@ -2039,8 +2074,8 @@ export function solveIntegral({ targetExpr, variable, lower, upper, isDefinite, 
             latex: `\\int ${integrandLatex} \\, d${varName} = ${finalLatexClean} + C${condSuffix}`
         });
         steps.push({
-            title: check.ok ? '数值验证：对结果求导，与被积函数逐点吻合' : '⚠️ 数值验证未通过：对结果求导与被积函数不一致，请核对',
-            latex: check.ok ? `\\frac{d}{d${varName}}\\left[${finalLatexClean}\\right] = ${integrandLatex}` : `\\text{(在 ${check.tested} 个采样点中有 ${check.bad} 个不吻合)}`
+            title: check.ok ? '数值抽查，原函数的差商与被积函数在采样点吻合' : check.bad ? '数值抽查出现偏差，请核对原函数' : '定义域内有效采样点不足，未完成数值抽查',
+            latex: check.ok ? `\\frac{F(${varName}+h)-F(${varName}-h)}{2h}\\approx ${integrandLatex},\\quad h=10^{-5},\\quad n=${check.tested}` : `\\text{(在 ${check.tested} 个采样点中有 ${check.bad} 个不吻合)}`
         });
 
         return formatOutput({
@@ -2606,7 +2641,25 @@ export function solveEquation({ lhs, rhs, variable, conditionExpr, method }, ce)
 
     let valid = [], discarded = [], complex = [], special = null, mode = 'numeric', quadExact = null, scanNote = null;
 
-    if (Lr && Rr) {
+    const trigEqual = ['Sin','Cos'].includes(cL?.[0]) && ['Sin','Cos'].includes(cR?.[0]) &&
+        cL[0]!==cR[0] && JSON.stringify(cL[1])===JSON.stringify(cR[1]) && linearArg(cL[1],variable);
+    let periodicSolution;
+    const wave=cR===0 ? fL.wave : cL===0 ? fR.wave : null;
+    if (wave && !conditionExpr) {
+        const phase=ce.box((cR===0?cL:cR)[1]).toLatex();
+        const rhs=(wave.cosine?'\\frac{\\pi}{2}+':'')+'k\\pi';
+        steps.push({title:'利用三角函数的全部零点列出相位条件',latex:phase+'='+rhs+',\\quad k\\in\\mathbb Z'});
+        const shift=wave.b ? '-('+MC.fmt(wave.b)+')' : '';
+        periodicSolution=variable+'=\\frac{'+rhs+shift+'}{'+MC.fmt(wave.a)+'},\\quad k\\in\\mathbb Z';
+    } else if (trigEqual && !conditionExpr) {
+        const u=ce.box(cL[1]).toLatex();
+        steps.push({title:'作差并用辅助角公式，保留整个周期的解',
+            latex:'\\sqrt{2}\\sin\\left('+u+'-\\frac{\\pi}{4}\\right)=0'});
+        steps.push({title:'正弦为零时，相位是圆周率的整数倍',
+            latex:u+'=\\frac{\\pi}{4}+k\\pi,\\quad k\\in\\mathbb Z'});
+        const shift=trigEqual.b ? '-('+MC.fmt(trigEqual.b)+')' : '';
+        periodicSolution=variable+'=\\frac{\\pi/4+k\\pi'+shift+'}{'+MC.fmt(trigEqual.a)+'},\\quad k\\in\\mathbb Z';
+    } else if (Lr && Rr) {
         mode = 'poly';
         const numer = MC.pSub(MC.pMul(Lr.n, Rr.d), MC.pMul(Rr.n, Lr.d));
         const denom = MC.pMul(Lr.d, Rr.d);
@@ -2740,14 +2793,15 @@ export function solveEquation({ lhs, rhs, variable, conditionExpr, method }, ce)
             title: '方程含超越函数或根式，无法化为多项式，改用符号分析 + 数值扫描（符号变化检测 + 二分法）',
             latex: `F(${variable}) = ${cleanMathLatex(ce.box(['Subtract', cL, cR]).toLatex())} = 0, \\quad ${variable} \\in ${range}`
         });
-        if (periodic) steps.push({ title: '三角方程有无穷多组解，此处仅列出扫描区间内的实根', latex: `\\text{周期函数：解集 = 区间内各解 } + \\text{ 整数个周期}` });
+        if (periodic) steps.push({ title: '含三角函数，数值搜索只覆盖所示区间，可能遗漏实根', latex: `\\text{仅列出搜索到的根}` });
     }
 
     // 组装结果：实根按从小到大排列
     valid.sort((p, q) => p.val - q.val);
     let resultLatex;
     const showRoots = valid.slice(0, 12);
-    if (special === 'identity') resultLatex = `\\text{恒成立（定义域内任意 } ${variable}\\text{）}`;
+    if (periodicSolution) resultLatex=periodicSolution;
+    else if (special === 'identity') resultLatex = `\\text{恒成立（定义域内任意 } ${variable}\\text{）}`;
     else if (special === 'none') resultLatex = '\\text{无解}';
     else if (valid.length === 0) {
         resultLatex = mode === 'poly' ? '\\text{无实数解}' : `\\text{在 ${scanNote} 内未找到实根}`;
@@ -2771,8 +2825,8 @@ export function solveEquation({ lhs, rhs, variable, conditionExpr, method }, ce)
 
     // 一边是常数时画移项后的零点，只有两边都随自变量变化时才比较两条曲线。
     const compare = MC.containsSymbol(cL,variable) && MC.containsSymbol(cR,variable);
-    const plotFn = compare ? fL : x=>fL(x)-fR(x);
     const plotExpr = compare ? cL : ['Subtract',cL,cR];
+    const plotFn = compare || cR===0 ? fL : buildMathFunction(plotExpr,variable,ce);
     const rootPoints = valid.map(v => ({
         layerId: 'lhs', x: v.val, y: compare ? fL(v.val) : 0,
         label: `实根 (${rootLatex(v.val)})`, name: '方程实根', latex: `\\left(${rootLatex(v.val)}, ${rootLatex(compare ? fL(v.val) : 0)}\\right)`, style: 'solid', color: '#22c55e'
@@ -3080,7 +3134,7 @@ export function solveFunctionDeclaration({ name, expr, conditionExpr }, ce) {
 
     steps.push({ title: '识别为显函数表达式', latex: `y = f(${v}) = ${exprLatex}` });
 
-    if (!free.size && Number.isFinite(fn(0))) {
+    if (!free.length && Number.isFinite(fn(0))) {
         const y = fn(0);
         steps.push({title:y===0?'图像与横轴重合，纵轴交点是原点':'水平直线不与横轴相交，令横坐标为零得到纵轴交点',latex:'(0,'+exprLatex+')'});
         return formatOutput({resultLatex:'y='+exprLatex,steps,plotData:{
@@ -3088,8 +3142,37 @@ export function solveFunctionDeclaration({ name, expr, conditionExpr }, ce) {
             points:[{layerId:'f',x:0,y,name:'Y轴交点',latex:'(0,'+exprLatex+')'}]
         }});
     }
+    if (fn.inverseWave) {
+        const {a,cosine}=fn.inverseWave;
+        steps.push({title:'分母不能为零，原点附近振荡越来越密',latex:v+'\\ne0,\\quad -1\\le f('+v+')\\le 1'});
+        steps.push({title:'令相位取遍三角函数的零点，解出所有横轴交点',
+            latex:v+'=\\frac{'+MC.fmt(a)+'}{'+(cosine?'(k+\\tfrac12)':'k')+'\\pi},\\quad k\\in\\mathbb Z'+(cosine?'':',\\ k\\ne0')});
+        return formatOutput({resultLatex:'y='+exprLatex,steps,plotData:{points:[],layers:[
+            {id:'f',name:'振荡函数',latex:'y='+exprLatex,fn,color:'#38bdf8',visible:true}
+        ]}});
+    }
+    // 线性相位的正弦和余弦直接列通解，避免把有限窗口的根当成全部解。
+    const phase=['Sin','Cos'].includes(cleanExpr?.[0]) ? linearArg(cleanExpr[1],v) : null;
+    if (phase && Number.isFinite(phase.a) && phase.a!==0) {
+        const sin=cleanExpr[0]==='Sin';
+        const u=ce.box(cleanExpr[1]).toLatex();
+        const period=ce.box(['Divide',['Multiply',2,'Pi'],MC.numAst(Math.abs(phase.a))]).toLatex();
+        steps.push({title:'由相位变化一个整周求最小正周期',latex:'T='+period+',\\quad -1\\le f('+v+')\\le1'});
+        steps.push({title:'令函数值为零，列出所有横轴交点的横坐标',
+            latex:u+'='+(sin?'':'\\frac{\\pi}{2}+')+'k\\pi,\\quad k\\in\\mathbb Z'});
+        steps.push({title:'代入零求纵轴交点',latex:'(0,'+rootLatex(fn(0))+')'});
+        steps.push({title:'由相位确定极大值与极小值的位置',
+            latex:u+'='+(sin?'\\frac{\\pi}{2}+':'')+'k\\pi,\\quad f('+v+')=(-1)^k,\\quad k\\in\\mathbb Z'});
+        return formatOutput({resultLatex:'y='+exprLatex,steps,plotData:{points:[],layers:[
+            {id:'f',name:'周期函数',latex:'y='+exprLatex,fn,color:'#38bdf8',visible:true}
+        ]}});
+    }
     // 定义域
-    const scan = MC.scanRoots(fn, -10, 10, 6000);
+    // 在原点附近选取有代表性的窗口，避免高频函数的取样与周期同步。
+    const frequency=fn.frequencyBound?.(1) || 0;
+    const extent=frequency>12 ? Math.min(10,20*Math.PI/frequency) : 10;
+    const scan = MC.scanRoots(fn,-extent,extent,6001);
+    if (extent<10) steps.push({title:'零点与驻点只列出局部窗口内的部分数值解',latex:'|'+v+'|\\le '+MC.fmt(extent)});
     if (scan.poles.length || scan.edges.length) {
         steps.push({
             title: '定义域分析：存在间断点或定义域边界',
@@ -3103,7 +3186,7 @@ export function solveFunctionDeclaration({ name, expr, conditionExpr }, ce) {
         steps.push({ title: '计算 Y 轴截距', latex: `${v} = 0 \\implies y = ${rootLatex(y0)}` });
     }
     if (scan.roots.length) {
-        scan.roots.slice(0, 8).forEach(r => points.push({ layerId: 'f', x: r, y: 0, label: `零点 (${rootLatex(r)}, 0)`, name: 'X轴交点', latex: `\\left(${rootLatex(r)}, 0\\right)`, style: 'solid', color: '#22c55e' }));
+        scan.roots.slice(0, 8).filter(r=>r!==0 || y0!==0).forEach(r => points.push({ layerId: 'f', x: r, y: 0, label: `零点 (${rootLatex(r)}, 0)`, name: 'X轴交点', latex: `\\left(${rootLatex(r)}, 0\\right)`, style: 'solid', color: '#22c55e' }));
         steps.push({ title: '求与 X 轴的交点（f = 0）', latex: scan.roots.slice(0, 8).map(r => `${v} = ${rootLatex(r)}`).join(', \\quad ') });
     }
 
@@ -3112,22 +3195,23 @@ export function solveFunctionDeclaration({ name, expr, conditionExpr }, ce) {
     if (df) {
         steps.push({ title: '求导获取函数变化趋势与驻点条件', latex: `f'(${v}) = ${cleanMathLatex(df.toLatex())}` });
         const dfn = buildMathFunction(df.json, v, ce);
-        const crit = MC.scanRoots(dfn, -10, 10, 6000).roots;
+        const crit = MC.scanRoots(dfn,-extent,extent,6001).roots;
         const lines = [];
         crit.slice(0, 8).forEach(r => {
             const ry = fn(r);
             if (!isFinite(ry)) return;
-            const h = 1e-3;
+            const h = Math.min(1e-3,extent/1000);
             const left = dfn(r - h), right = dfn(r + h);
             const kind = left > 0 && right < 0 ? '极大值' : (left < 0 && right > 0 ? '极小值' : '驻点（非极值）');
-            points.push({ layerId: 'f', x: r, y: ry, label: `${kind} (${rootLatex(r)}, ${rootLatex(ry)})`, name: kind, latex: `\\left(${rootLatex(r)}, ${rootLatex(ry)}\\right)`, style: 'solid', color: kind === '极大值' ? '#ef4444' : (kind === '极小值' ? '#eab308' : '#94a3b8') });
+            if (!points.some(p=>Math.abs(p.x-r)<1e-8 && Math.abs(p.y-ry)<1e-8))
+                points.push({ layerId: 'f', x: r, y: ry, label: `${kind} (${rootLatex(r)}, ${rootLatex(ry)})`, name: kind, latex: `\\left(${rootLatex(r)}, ${rootLatex(ry)}\\right)`, style: 'solid', color: kind === '极大值' ? '#ef4444' : (kind === '极小值' ? '#eab308' : '#94a3b8') });
             lines.push(`${v} = ${rootLatex(r)}: \\; ${kind}\\; f = ${rootLatex(ry)}`);
         });
         if (lines.length) steps.push({ title: '令 f\'(x) = 0 求驻点，并由导数符号变化判断极值', latex: lines.join(', \\quad ') });
     }
 
     // 水平渐近线
-    const pInf = MC.numericLimit(fn, Infinity), nInf = MC.numericLimit(fn, -Infinity);
+    const pInf = frequency ? {} : MC.numericLimit(fn, Infinity), nInf = frequency ? {} : MC.numericLimit(fn, -Infinity);
     const asym = [];
     if (pInf.kind === 'finite') asym.push(`y = ${rootLatex(pInf.value)} \\; (${v}\\to+\\infty)`);
     if (nInf.kind === 'finite') asym.push(`y = ${rootLatex(nInf.value)} \\; (${v}\\to-\\infty)`);

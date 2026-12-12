@@ -87,7 +87,7 @@ export function formatTick(v, step) {
 
 export function formatCoord(v) {
     if (!isFinite(v)) return '—';
-    const s = Number(v.toFixed(3)).toString();
+    const s = Math.abs(v)<1e-12 ? '0' : Number(v.toFixed(Math.abs(v)<.1 ? 7 : 4)).toString();
     return s.startsWith('-') ? '\u2212' + s.slice(1) : s;
 }
 
@@ -103,6 +103,21 @@ function quantile(sorted, q) {
  */
 export function computeSmartView(plotData, width, height) {
     const layers = (plotData.layers || []).filter(l => l.visible !== false);
+    // 高频曲线初始展示约十个周期，避免打开时挤成一片。
+    const rate=Math.max(0,...layers.map(l=>l.fn?.frequencyBound?.(1) || 0));
+    if (rate>12 && !plotData.areas?.length && (!plotData.points?.length || layers.some(l=>l.id==="lhs" || l.id==="f"))) {
+        let span=20*Math.PI/rate;
+        // 对二次相位等变频函数，按局部角频率逐步扩大视窗。
+        for(let i=0;i<10 && span<6;i++) {
+            const local=Math.max(...layers.map(l=>l.fn?.frequencyBound?.(span/2)||0));
+            if (span*local>=10*Math.PI) break;
+            span*=1.6;
+        }
+        const values=layers.flatMap(l=>Array.from({length:397},(_,i)=>evaluate(l.fn,span*(i/396-.5)))).filter(Number.isFinite);
+        values.sort((a,b)=>a-b);
+        const lo=values[Math.floor(.03*values.length)], hi=values[Math.floor(.97*values.length)];
+        if (hi>lo && Number.isFinite(rate)) return {cx:0,cy:(hi+lo)/2,sx:width/span,sy:height*.68/(hi-lo)};
+    }
     if (layers.length === 1 && layers[0].ellipse) {
         const {cx,cy,h,k,m} = layers[0].ellipse;
         const scale = .39*Math.min(width/h,height/Math.hypot(k,m*h));
@@ -288,7 +303,7 @@ function evaluate(fn, x) {
  * connecting across a jump or rejecting a steep but straight segment. */
 function sampleCurvePath(width, step, sample, quick) {
     const path = new Path2D();
-    const minWidth = quick ? 0.125 : 0.04;
+    const minWidth = Math.min(step/16,quick ? 0.125 : 0.04);
     const tolerance = quick ? 1.25 : 0.55;
     let penX = NaN;
 
@@ -301,7 +316,10 @@ function sampleCurvePath(width, step, sample, quick) {
         const midX = (x + nextX) / 2;
         const midY = sample(midX);
         const finite = Number.isFinite(y) && Number.isFinite(midY) && Number.isFinite(nextY);
-        if (finite && Math.abs(midY - (y + nextY) / 2) <= tolerance) {
+        // 对称的端点和中点可能恰好同时落在零点，再用非等分位置排除混叠。
+        const linear = finite && Math.abs(midY - (y + nextY) / 2) <= tolerance;
+        const check = .381966;
+        if (linear && (nextX-x<.25 || Math.abs(sample(x+check*(nextX-x))-(y+check*(nextY-y)))<=tolerance)) {
             draw(x, y, nextX, nextY);
         } else if (nextX - x > minWidth && (Number.isFinite(y) || Number.isFinite(midY) || Number.isFinite(nextY))) {
             trace(x, y, midX, midY);
@@ -707,8 +725,20 @@ export class InteractiveGrapher {
         });
     }
 
+    // 按水平像素建立索引，避免数千个零点逐个与整张点表比较。
+    pointExists(x,y) {
+        const key=Math.floor(x*this.view.sx);
+        const eps=Math.min(1e-7,.01/this.view.sx);
+        for (let i=key-1;i<=key+1;i++) {
+            if (this.pointBins.get(i)?.some(p=>Math.abs(p.x-x)<eps && Math.abs(p.y-y)<1e-7)) return true;
+        }
+        if (!this.pointBins.has(key)) this.pointBins.set(key,[]);
+        this.pointBins.get(key).push({x,y});
+        return false;
+    }
+
     addAxisPoint(x,y,name) {
-        if (this.getVisiblePoints().some(p=>Math.hypot(p.x-x,p.y-y)<1e-7)) return;
+        if (this.pointExists(x,y)) return;
         this.axisPoints.push({x,y,name,label:name,latex:'\\left('+formatCoord(x)+','+formatCoord(y)+'\\right)',style:'solid',color:'#22c55e'});
     }
 
@@ -717,6 +747,8 @@ export class InteractiveGrapher {
         const layers = (this.plotData.layers || []).filter(l => l.visible !== false && typeof l.fn === 'function' && l.vline === undefined && !l.guide);
         this.axisPoints = [];
         if (!layers.length || !this.width) return;
+        this.pointBins=new Map();
+        for (const p of this.getVisiblePoints()) this.pointExists(p.x,p.y);
         const axis = {fn:()=>0, name:'X轴'};
         for (const layer of layers) {
             if (layer.ellipse) continue; // 已解析求出两个坐标轴的全部交点
@@ -726,7 +758,11 @@ export class InteractiveGrapher {
         layers.push(axis);
 
         const xMin = this.s2x(0), xMax = this.s2x(this.width);
-        const n = 480, step = (xMax - xMin) / n;
+        const radius=Math.max(Math.abs(xMin),Math.abs(xMax));
+        const rate=Math.max(0,...layers.map(l=>l.fn.frequencyBound?.(radius)||0));
+        // 频率可知时每个周期至少 16 个样本，另设总量上限以保证拖动响应。
+        const n=Math.min(49151,Math.ceil(Math.max(1024,this.width*3,rate*(xMax-xMin)*8/Math.PI))+1);
+        const step = (xMax - xMin) / n;
         if (!(step > 0) || !Number.isFinite(step)) return;
         const sampleX = Array.from({ length: n + 1 }, (_, k) => xMin + k * step);
         const samples = layers.map(l => sampleX.map(x => evaluate(l.fn, x)));
@@ -735,6 +771,31 @@ export class InteractiveGrapher {
             for (let j = i + 1; j < layers.length; j++) {
                 if (layers[i].ellipse || layers[j].ellipse) continue;
                 const f1 = layers[i].fn, f2 = layers[j].fn;
+                if (layers[j]===axis && f1.inverseWave) {
+                    // x=0 附近有无限多个零点，只枚举屏幕还能分辨的部分。
+                    const {a,cosine}=f1.inverseWave;
+                    const max=Math.min(6000,Math.ceil(Math.sqrt(4*Math.abs(a)*this.view.sx/Math.PI)));
+                    for (let k=-max;k<=max;k++) {
+                        const root=a/((k+(cosine ? .5 : 0))*Math.PI);
+                        if (root>=xMin && root<=xMax) this.addAxisPoint(root,0,'X轴交点');
+                    }
+                    continue;
+                }
+                // 对单一线性相位直接枚举零点，避免网格恰好与周期同步。
+                if (layers[j]===axis && f1.wave) {
+                    const {a,b,cosine}=f1.wave;
+                    const offset=b-(cosine ? Math.PI/2 : 0);
+                    const start=(a*xMin+offset)/Math.PI,end=(a*xMax+offset)/Math.PI;
+                    const first=Math.ceil(Math.min(start,end)-1e-10),last=Math.floor(Math.max(start,end)+1e-10);
+                    if (Number.isSafeInteger(first) && Number.isSafeInteger(last)) {
+                        const stride=Math.max(1,Math.ceil((last-first+1)/12000));
+                        for (let k=first;k<=last;k+=stride) {
+                            const root=(k*Math.PI-offset)/a;
+                            if (Math.abs(evaluate(f1,root))<1e-7) this.addAxisPoint(root,0,'X轴交点');
+                        }
+                        continue;
+                    }
+                }
                 let prevDiff = samples[i][0] - samples[j][0];
                 for (let k = 1; k <= n; k++) {
                     const diff = samples[i][k] - samples[j][k], leftDiff = prevDiff;
@@ -744,7 +805,7 @@ export class InteractiveGrapher {
                     if (leftDiff !== 0 && diff !== 0 && (leftDiff < 0) === (diff < 0)) {
                         // 相切时差值不变号，在局部极小值附近缩小搜索区间。
                         const prev = samples[i][k-2]-samples[j][k-2];
-                        if (!(Math.abs(prev)>Math.abs(leftDiff) && Math.abs(diff)>=Math.abs(leftDiff))) continue;
+                        if (prev*leftDiff<=0 || !(Math.abs(prev)>Math.abs(leftDiff) && Math.abs(diff)>=Math.abs(leftDiff))) continue;
                         l = sampleX[k-2];
                         const distance = x=>Math.abs(evaluate(f1,x)-evaluate(f2,x));
                         for (let t=0;t<52;t++) {
@@ -752,7 +813,7 @@ export class InteractiveGrapher {
                             if (distance(a)<distance(b)) r=b; else l=a;
                         }
                         l = r = (l+r)/2;
-                        if (!(distance(l)<1e-10)) continue;
+                        if (!(distance(l)<Math.min(1e-10,Math.abs(leftDiff)*1e-5))) continue;
                     } else if (leftDiff === 0) r = l;
                     else if (diff === 0) l = r;
                     for (let t = 0; t < 48 && l < r; t++) {
@@ -766,11 +827,14 @@ export class InteractiveGrapher {
                     const rx = l + (r - l) / 2, ry = evaluate(f1, rx), otherY = evaluate(f2, rx);
                     // A sign change alone can be a discontinuity, not an intersection.
                     if (!Number.isFinite(ry) || !Number.isFinite(otherY) || Math.abs(ry) >= 1e6 || Math.abs(ry - otherY) > 1e-8*(1+Math.abs(ry))) continue;
+                    // 跳变的左右极限不会随二分区间一起趋零。
+                    const residual=Math.abs(ry-otherY);
+                    if (residual>0 && residual>.001*Math.max(Math.abs(leftDiff),Math.abs(diff))) continue;
                     if (layers[j] === axis) {
                         this.addAxisPoint(rx,0,'X轴交点');
                         continue;
                     }
-                    if (this.detectedIntersections.some(p => Math.abs(p.x - rx) < 1e-7 && Math.abs(p.y - ry) < 1e-7)) continue;
+                    if (this.pointExists(rx,ry)) continue;
                     const n1 = layers[i].name || layers[i].label, n2 = layers[j].name || layers[j].label;
                     this.detectedIntersections.push({
                         x: rx, y: ry, label: `交点 (${n1} ∩ ${n2})`, name: '曲线交点',
@@ -1121,10 +1185,23 @@ export class InteractiveGrapher {
         layers.forEach(layer => {
             if (layer.visible === false || typeof layer.fn !== 'function' || layer.vline !== undefined) return;
             const fn = layer.fn;
+            if (fn.wave && 2*Math.PI*sx/Math.abs(fn.wave.a)<2 && ctx.fillRect) {
+                // 一个周期已小于两个像素，显示真实振幅范围，避免画出伪低频曲线。
+                ctx.fillStyle=withAlpha(layer.color,.28);
+                ctx.fillRect(0,this.y2s(1),this.width,2*sy);
+                return;
+            }
+            if (fn.inverseWave && ctx.fillRect) {
+                const half=Math.sqrt(Math.abs(fn.inverseWave.a)*sx*.25/Math.PI);
+                ctx.fillStyle=withAlpha(layer.color,.28);
+                ctx.fillRect(this.x2s(0)-half,this.y2s(1),2*half,2*sy);
+            }
             let cached = this.layerPaths.get(layer);
             if (cached?.fn !== fn) {
                 const sample = (screenX) => {
-                    const screenY = this.y2s(evaluate(fn, this.s2x(screenX)));
+                    const x=this.s2x(screenX);
+                    if (fn.inverseWave && Math.PI*x*x*sx<Math.abs(fn.inverseWave.a)*.25) return NaN;
+                    const screenY = this.y2s(evaluate(fn,x));
                     return Math.abs(screenY) <= 1e5 ? screenY : NaN;
                 };
                 if (layer.ellipse) {
@@ -1134,14 +1211,20 @@ export class InteractiveGrapher {
                     circle.closePath();
                     path.addPath(circle,new DOMMatrix([sx*h,-sy*m*h,0,-sy*k,this.x2s(cx),this.y2s(cy)]));
                     cached = {fn,path};
-                } else cached = { fn, path: sampleCurvePath(this.width, pixelStep, sample, quick) };
+                } else {
+                    const radius=Math.max(Math.abs(this.s2x(0)),Math.abs(this.s2x(this.width)));
+                    const rate=fn.frequencyBound?.(radius)||0;
+                    const period=2*Math.PI*sx/rate;
+                    const step=Math.max(this.width/(quick?7000:24000),Math.min(fn.inverseWave ? .2 : pixelStep,period/(quick?8:16)));
+                    cached={fn,path:sampleCurvePath(this.width,step,sample,quick),period};
+                }
                 this.layerPaths.set(layer, cached);
             }
             const path = cached.path;
             const focused = this.hoveredCurve && this.hoveredCurve.layer === layer;
-            const width = (layer.lineWidth || 2.4) + (focused ? 0.8 : 0);
+            const width = Math.min(layer.lineWidth || 2.4,Math.max(.8,(cached.period??Infinity)/7)) + (focused ? 0.8 : 0);
             ctx.setLineDash(layer.dash || []);
-            if (!quick && !layer.guide) {          // 柔和的外发光
+            if (!quick && !layer.guide && !(cached.period<16)) {          // 柔和的外发光
                 ctx.strokeStyle = withAlpha(layer.color, focused ? 0.28 : 0.14);
                 ctx.lineWidth = width + 6;
                 ctx.stroke(path);
@@ -1154,9 +1237,26 @@ export class InteractiveGrapher {
         ctx.restore();
     }
 
+    // 保留完整命中表。密集区只隐藏重叠圆点，放大后自动恢复。
+    markerPoints() {
+        const points=this.getVisiblePoints();
+        if (points.length<12) return points;
+        const occupied=new Set();
+        const dense=points.filter(p=>p.name==='X轴交点' && Math.abs(this.x2s(p.x)-this.width/2)<this.width/2).length>this.width/7;
+        return points.filter(p=>{
+            const x=this.x2s(p.x),y=this.y2s(p.y);
+            if (x<0 || x>this.width || y<0 || y>this.height) return false;
+            if (dense && p.name==='X轴交点' && !p.layerId && Math.abs(p.x)>1e-12) return false;
+            const key=Math.floor(x/16)+','+Math.floor(y/16);
+            if (occupied.has(key)) return false;
+            occupied.add(key);
+            return true;
+        });
+    }
+
     drawPoints(t) {
         const ctx = this.ctx;
-        const pts = this.getVisiblePoints();
+        const pts = this.markerPoints();
         ctx.save();
         ctx.globalAlpha = Math.min(1, t * 1.4);
         pts.forEach(p => {
@@ -1194,7 +1294,7 @@ export class InteractiveGrapher {
     /** 在特征点旁标注坐标；自动避让，点太多时不标注 */
     drawPointLabels(t) {
         if (t < 1 || this.isDragging || this.viewAnim) return;
-        const pts = this.getVisiblePoints();
+        const pts = this.markerPoints();
         const shown = pts.map(p => ({ p, sx: this.x2s(p.x), sy: this.y2s(p.y) }))
             .filter(o => o.sx > 8 && o.sx < this.width - 8 && o.sy > 8 && o.sy < this.height - 8);
         if (!shown.length) return;
@@ -1209,8 +1309,15 @@ export class InteractiveGrapher {
             taken.push({x:rect.left-bounds.left,y:rect.top-bounds.top,w:rect.width,h:rect.height});
         }
         const marked = [];
+        const labelLimit=shown.length>12 ? Math.max(2,Math.floor(this.width/135)) : 9;
+        if (shown.length>12) {
+            // 让密集点的坐标标注分布在整个视窗，而非只集中在左端。
+            const ordered=shown.slice().sort((a,b)=>a.sx-b.sx);
+            const chosen=Array.from({length:labelLimit},(_,i)=>ordered[Math.floor((i+.5)*ordered.length/labelLimit)]);
+            shown.splice(0,shown.length,...chosen);
+        }
         shown.forEach(({ p, sx, sy }) => {
-            if (marked.length >= 9 || marked.some(q=>Math.hypot(q.sx-sx,q.sy-sy)<2)) return;
+            if (marked.length >= labelLimit || marked.some(q=>Math.hypot(q.sx-sx,q.sy-sy)<2)) return;
             marked.push({sx,sy});
             const text = `(${formatCoord(p.x)}, ${formatCoord(p.y)})`;
             const w = ctx.measureText(text).width + 12, h = 18;

@@ -1266,7 +1266,7 @@ export function astToLatex(ast, options = {}) {
         if (Array.isArray(n) && n[0] === 'Negate') { const s = splitSign(n[1]); return { neg: !s.neg, node: s.node }; }
         if (Array.isArray(n) && n[0] === 'Multiply') {
             const first = numOf(n[1]);
-            if (first !== null && first < 0) return { neg: true, node: first === -1 && n.length === 3 ? n[2] : ['Multiply', -first, ...n.slice(2)] };
+            if (first !== null && first < 0) return { neg: true, node: first === -1 && n.length === 3 ? n[2] : ['Multiply', splitSign(n[1]).node, ...n.slice(2)] };
         }
         return { neg: false, node: n };
     };
@@ -1284,7 +1284,7 @@ export function astToLatex(ast, options = {}) {
         const n = unwrap(node);
         const v = numOf(n);
         if (v !== null) {
-            const f = toFrac(v);
+            const f = n?.[0]==='Rational' ? {num:n[1],den:n[2]} : toFrac(v);
             if (f && !(typeof n === 'number' && f.den === 1)) { st.coefNum *= inv ? f.den : f.num; st.coefDen *= inv ? f.num : f.den; }
             else if (inv) st.coefDen *= v; else st.coefNum *= v;
             return;
@@ -1356,7 +1356,7 @@ export function astToLatex(ast, options = {}) {
         collectProduct(node, false, st);
         let neg = st.coefNum * st.coefDen < 0;
         let cn = Math.abs(st.coefNum), cd = Math.abs(st.coefDen);
-        if (cd !== 1 || !isInt(cn)) { const f = toFrac(cn / cd); if (f) { cn = f.num; cd = f.den; } else { cn = cn / cd; cd = 1; } }
+        if (!Number.isSafeInteger(cd) || !Number.isSafeInteger(cn)) { const f = toFrac(cn / cd); if (f) { cn = f.num; cd = f.den; } else { cn = cn / cd; cd = 1; } }
         else { const g = gcdInt(cn, cd); cn /= g; cd /= g; }
         if (cn === 0) return R('0', 4);
 
@@ -1406,7 +1406,7 @@ export function astToLatex(ast, options = {}) {
             collectProduct(t.node, false, st);
             const coef = (t.neg ? -1 : 1) * st.coefNum / st.coefDen;
             const key = JSON.stringify([st.num.map(x => JSON.stringify(x)).sort(), st.den.map(x => JSON.stringify(x)).sort()]);
-            if (byKey.has(key)) { byKey.get(key).coef += coef; return; }
+            if (byKey.has(key)) { byKey.get(key).coef += coef; byKey.get(key).count++; return; }
             const numP = st.num.length === 0 ? 1 : (st.num.length === 1 ? st.num[0] : ['Multiply', ...st.num]);
             const rest = st.den.length === 0 ? numP : ['Divide', numP, st.den.length === 1 ? st.den[0] : ['Multiply', ...st.den]];
             const entry = { coef, rest, plain: t.node, plainNeg: t.neg, count: 1, i: merged.length };
@@ -1414,7 +1414,7 @@ export function astToLatex(ast, options = {}) {
         });
         const terms = merged.filter(e => Math.abs(e.coef) > 1e-12).map(e => {
             const abs = Math.abs(e.coef);
-            const node = (Math.abs(abs - 1) < 1e-12) ? e.rest : (isInt(e.rest) && e.rest === 1 ? abs : ['Multiply', abs, e.rest]);
+            const node = e.count===1 && !toFrac(abs) ? e.plain : (Math.abs(abs - 1) < 1e-12) ? e.rest : (isInt(e.rest) && e.rest === 1 ? abs : ['Multiply', abs, e.rest]);
             return { neg: e.coef < 0, node, i: e.i, d: degOf(e.rest), param: paramOf(e.rest) };
         });
         if (terms.length === 0) return R('0', 4);
@@ -1478,7 +1478,7 @@ export function astToLatex(ast, options = {}) {
             case 'Add': case 'Subtract': return renderAdd(n);
             case 'Negate': { const sp = splitSign(n); const inner = render(sp.node); return sp.neg ? R(`-${inner.p < 1 ? wrap(inner, 1) : inner.s}`, 0) : inner; }
             case 'Multiply': case 'Divide': return renderProduct(n);
-            case 'Rational': { const v = numOf(n); if (v === null) return renderProduct(['Divide', a[0], a[1]]); const f = toFrac(v); return f && f.den !== 1 ? R(`${f.num < 0 ? '-' : ''}\\frac{${Math.abs(f.num)}}{${f.den}}`, f.num < 0 ? 0 : 4) : R(fmt(v), v < 0 ? 0 : 4); }
+            case 'Rational': return renderProduct(['Divide',a[0],a[1]]);
             case 'Power': return renderPower(a[0], a[1]);
             case 'Square': return renderPower(a[0], 2);
             case 'Sqrt': return R(`\\sqrt{${render(a[0]).s}}`, 4);

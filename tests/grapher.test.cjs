@@ -143,3 +143,50 @@ test('intersections include tangencies and exclude poles', async () => {
     g.detectIntersections();
     assert.ok(!g.axisPoints.some(p=>p.y===0));
 });
+
+test('high frequency zeros, tangencies and curve crossings match analytic counts', async()=>{
+    const {buildMathFunction}=await import('../solvers.js');
+    const wave=(op,a)=>buildMathFunction([op,['Multiply',a,'x']],'x');
+    // The fixture covers [-4,4]. Test zoomed-out data, not just the initial fit.
+    const f=wave('Sin',1200);
+    const {g}=await fixture([f]);
+    g.detectIntersections();
+    assert.equal(g.axisPoints.length,2*Math.floor(4800/Math.PI)+1);
+    assert.ok(g.axisPoints.every(p=>Math.abs(f(p.x))<1e-8));
+    const s=wave('Sin',200), c=wave('Cos',200);
+    g.plotData.layers=[{fn:s},{fn:c}];
+    g.detectIntersections();
+    assert.equal(g.detectedIntersections.length,509);
+    assert.ok(g.detectedIntersections.every(p=>Math.abs(s(p.x)-c(p.x))<1e-8));
+    g.plotData.layers=[{fn:buildMathFunction(['Power',['Sin',['Multiply',200,'x']],2],'x')}];
+    g.detectIntersections();
+    assert.equal(g.axisPoints.length,509);
+    g.plotData.layers=[{fn:wave('Tan',80)}];
+    g.detectIntersections();
+    assert.equal(g.axisPoints.length,203);
+});
+
+test('oscillatory plot fit resolves individual periods and does not alias an aligned grid',async()=>{
+    const {computeSmartView}=await graph;
+    const {buildMathFunction}=await import('../solvers.js');
+    const fn=buildMathFunction(['Sin',['Multiply',1200,'x']],'x');
+    const {g,strokes}=await fixture([fn]);
+    g.view=computeSmartView(g.plotData,g.width,g.height);
+    assert.ok(Math.abs(g.width/g.view.sx*1200/(2*Math.PI)-10)<.01);
+    g.drawLayers(1);
+    const y=strokes.at(-1).commands.map(p=>p[2]);
+    assert.ok(Math.max(...y)-Math.min(...y)>140);
+});
+
+test('inverse phase roots never include the undefined origin',async()=>{
+    const {buildMathFunction}=await import('../solvers.js');
+    const fn=buildMathFunction(['Sin',['Divide',1,'x']],'x');
+    const {g}=await fixture([fn]);
+    g.detectIntersections();
+    const count=g.axisPoints.length;
+    assert.ok(count>0);
+    assert.ok(g.axisPoints.every(p=>p.x!==0 && Math.abs(fn(p.x))<1e-9));
+    g.view.sx*=16;
+    g.detectIntersections();
+    assert.ok(g.axisPoints.length>count);
+});

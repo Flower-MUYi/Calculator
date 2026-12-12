@@ -158,3 +158,49 @@ test('second substitution returns a primitive in the original variable', async (
         assert.ok(Math.abs((F.fn(x+1e-5)-F.fn(x-1e-5))/2e-5-f.fn(x))<1e-7);
     }
 });
+
+test('structured primitives agree with independent quadrature including across half-angle cuts', async () => {
+    const x='x', sq=['Power',x,2];
+    const cases=[
+        [['Multiply',['Power',x,3],['Power','ExponentialE',['Multiply',2,x]],['Cos',['Multiply',3,x]]],-1,1],
+        [['Multiply',['Add',sq,3],['Power','ExponentialE',['Negate',x]],['Sin',['Add',['Multiply',2,x],1]]],-1,2],
+        [['Power',['Add',sq,4],-3],-2,3],
+        [['Divide',['Add',['Multiply',2,x],5],['Power',['Add',sq,['Multiply',2,x],5],4]],-2,2],
+        ...[-1,0,1].map(c=>[['Divide',1,['Add',['Power',x,4],['Multiply',c,sq],1]],-3,2]),
+        [['Divide',['Add',['Power',x,5],['Multiply',3,sq],-1],['Sqrt',['Add',sq,['Multiply',2,x],5]]],-1,2],
+        [['Divide',['Power',x,4],['Sqrt',['Subtract',16,sq]]],-2,3],
+        [['Divide',1,['Add',2,['Cos',x]]],-2*Math.PI,4*Math.PI],
+        [['Divide',1,['Add',4,['Multiply',-3,['Sin',['Multiply',2,x]]]]],-4,7]
+    ];
+    for(const [expr,a,b] of cases) {
+        const output=await route(['Integrate',expr,x]);
+        const [f,F]=output.plotData.layers;
+        assert.ok(F,JSON.stringify(expr));
+        const N=4096,h=(b-a)/N;
+        let sum=f.fn(a)+f.fn(b);
+        for(let i=1;i<N;i++) sum+=(i%2 ? 4 : 2)*f.fn(a+i*h);
+        assert.ok(Math.abs(F.fn(b)-F.fn(a)-h*sum/3)<1e-8,JSON.stringify(expr));
+    }
+});
+
+test('rational coefficients survive formatting even above the decimal recognition limit',async()=>{
+    const math=await MC;
+    assert.equal(math.astToLatex(['Add',['Multiply',['Rational',-15,2048],'x'],1]),'-\\frac{15x}{2048} + 1');
+});
+
+test('explicit functions distinguish variables, constants and periodic phases',async()=>{
+    const regular=await route(['Equal','y',['Subtract',['Power','x',2],9]]);
+    assert.ok(regular.steps.some(s=>s.title.includes('交点')));
+    const wave=await route(['Equal','y',['Sin',['Multiply',1200,'x']]]);
+    assert.equal(wave.plotData.layers[0].fn.frequencyBound(1),1200);
+    assert.ok(wave.steps.some(s=>s.title.includes('最小正周期')));
+});
+
+test('linear trigonometric equations give the entire family of solutions', async()=>{
+    const phase=['Multiply',200,'x'];
+    for (const rhs of [0,['Cos',phase]]) {
+        const out=await route(['Equal',['Sin',phase],rhs]);
+        assert.ok(out.resultLatex.includes('k\\in\\mathbb Z'));
+        assert.equal(out.plotData.layers.length,rhs ? 2 : 1);
+    }
+});
