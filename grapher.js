@@ -216,55 +216,96 @@ export function computeSmartView(plotData, width, height) {
 
 const STYLE_ID = 'grapher-style';
 const CSS = `
-.gr-wrap { --gr-bg-a: #123544; --gr-bg-b: #0a1c2c; position: relative; width: 100%; height: var(--gr-h, 440px); min-height: 320px;
-  border-radius: 6px; overflow: hidden; user-select: none; -webkit-user-select: none; touch-action: none;
-  background: radial-gradient(120% 90% at 25% 15%, var(--gr-bg-a) 0%, var(--gr-bg-b) 70%);
-  border: 1px solid #243049; box-shadow: inset 0 0 0 1px rgba(255,255,255,.025), inset 0 18px 40px rgba(0,0,0,.18);
-  font-family: var(--sans, "Hanken Grotesk", "Noto Sans SC", system-ui, sans-serif); color: #e2e8f0; }
-.gr-canvas { display: block; width: 100%; height: 100%; cursor: grab; outline: none; }
+.gr-wrap {
+    --gr-bg: #fafbff; --gr-fg: #303953; --gr-soft: #5b6681; --gr-accent: #4f5dfa;
+    --gr-edge: #dfe4f1; --gr-surface: #fff; --gr-hover: #eef0ff;
+    --gr-shadow: 0 4px 14px rgb(38 52 112 / .08), 0 1px 3px rgb(38 52 112 / .04);
+    position: relative; isolation: isolate; width: 100%; height: 100%; overflow: hidden;
+    background: var(--gr-bg); color: var(--gr-fg); user-select: none; -webkit-user-select: none;
+    font-family: var(--sans, "Noto Sans SC", system-ui, sans-serif);
+    container-type: inline-size;
+}
+.gr-wrap[data-theme="dark"] {
+    --gr-bg: #11182a; --gr-fg: #e6ebff; --gr-soft: #b2bcd6; --gr-accent: #9daaff;
+    --gr-edge: #353f5b; --gr-surface: #202942; --gr-hover: #2d3759;
+    --gr-shadow: 0 4px 14px rgb(2 8 22 / .22);
+}
+.gr-canvas { display: block; width: 100%; height: 100%; cursor: grab; outline: none; touch-action: none; }
 .gr-canvas.is-grabbing { cursor: grabbing; }
 .gr-canvas.is-pointer { cursor: pointer; }
 .gr-canvas.is-cross { cursor: crosshair; }
-.gr-canvas:focus-visible { box-shadow: inset 0 0 0 2px #4cc2ff; }
-.gr-legend { position: absolute; top: 12px; left: 12px; right: 56px; display: flex; flex-wrap: wrap; gap: 6px; z-index: 10; pointer-events: none; }
-.gr-chip { pointer-events: auto; display: inline-flex; align-items: center; gap: 8px; max-width: 100%; padding: 4px 10px 4px 8px;
-  font: 500 12px/1.3 inherit; color: #e8edf5; background: rgba(12, 20, 38, .72); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
-  border: 1px solid rgba(148, 163, 184, .22); border-radius: 999px; cursor: pointer; transition: opacity .15s, border-color .15s, background .15s; }
-.gr-chip:hover { border-color: rgba(148, 163, 184, .55); background: rgba(18, 28, 50, .85); }
-.gr-chip:focus-visible { outline: 2px solid #4cc2ff; outline-offset: 1px; }
-.gr-chip[aria-pressed="false"] { opacity: .45; }
-.gr-chip[aria-pressed="false"] .gr-chip-text { text-decoration: line-through; text-decoration-color: rgba(148,163,184,.6); }
+.gr-canvas:focus-visible { box-shadow: inset 0 0 0 2px var(--gr-accent); }
+.gr-legend {
+    position: absolute; top: 14px; left: 14px; right: 14px; display: flex; flex-wrap: wrap;
+    gap: 6px; align-items: flex-start; max-height: 26%; z-index: 10;
+    overflow: auto; pointer-events: none; scrollbar-width: thin; overscroll-behavior: contain;
+}
+.gr-chip, .gr-tools, .gr-tip, .gr-readout {
+    background: var(--gr-surface); border: 1px solid var(--gr-edge); box-shadow: var(--gr-shadow);
+}
+.gr-chip {
+    pointer-events: auto; display: inline-flex; align-items: center; gap: 8px; min-height: 34px;
+    max-width: 100%; padding: 5px 11px; border-radius: 10px; font: inherit; font-size: 13px;
+    color: var(--gr-fg); cursor: pointer; box-shadow: none; line-height: 1.35;
+}
+.gr-chip:hover { border-color: var(--gr-accent); }
+.gr-chip:focus-visible, .gr-btn:focus-visible { outline: 2px solid var(--gr-accent); outline-offset: -2px; }
+.gr-chip[aria-pressed="false"] { opacity: .6; }
+.gr-chip[aria-pressed="false"] .gr-chip-text { text-decoration: line-through; }
 .gr-chip svg { flex: none; }
-.gr-chip-name { font-size: 11px; color: #9fb0c8; }
-.gr-chip-text { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
-.gr-chip .katex { font-size: 1.02em; color: #f4f7fb; }
-.gr-tools { position: absolute; right: 12px; bottom: 12px; display: flex; flex-direction: column; z-index: 10;
-  background: rgba(12, 20, 38, .72); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
-  border: 1px solid rgba(148, 163, 184, .22); border-radius: 8px; overflow: hidden; }
-.gr-btn { width: 34px; height: 34px; display: grid; place-items: center; padding: 0; color: #aebbd0; background: transparent; border: 0; cursor: pointer; transition: background .15s, color .15s; }
-.gr-btn + .gr-btn { border-top: 1px solid rgba(148, 163, 184, .16); }
-.gr-btn:hover { background: rgba(76, 194, 255, .14); color: #fff; }
-.gr-btn:focus-visible { outline: 2px solid #4cc2ff; outline-offset: -2px; }
-.gr-readout { position: absolute; left: 12px; bottom: 10px; z-index: 10; padding: 2px 8px; font: 500 11px/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace;
-  color: #9fb0c8; background: rgba(12, 20, 38, .6); border-radius: 4px; opacity: 0; transition: opacity .15s; pointer-events: none; font-variant-numeric: tabular-nums; }
+.gr-chip-name { font-size: 12px; color: var(--gr-soft); flex: none; }
+.gr-chip-text { display: inline-flex; align-items: center; gap: 7px; min-width: 0; overflow-x: auto; scrollbar-width: thin; }
+.gr-chip .katex { font-size: 1.12em; color: var(--gr-fg); }
+.gr-tools {
+    position: absolute; bottom: 16px; left: 50%; transform: translateX(-50%);
+    display: flex; padding: 2px; border-radius: 12px; z-index: 12;
+}
+.gr-btn {
+    width: 40px; height: 40px; display: grid; place-items: center; padding: 0;
+    color: var(--gr-fg); background: transparent; border: none; border-radius: 9px;
+    cursor: pointer; touch-action: manipulation;
+}
+.gr-btn svg { width: 18px; height: 18px; }
+.gr-btn:nth-child(3) { margin-left: 7px; position: relative; }
+.gr-btn:nth-child(3)::before {
+    content: ''; position: absolute; width: 1px; height: 18px; top: calc(50% - 9px); left: -4px;
+    background: var(--gr-edge);
+}
+.gr-btn:hover, .gr-btn:active { background: var(--gr-hover); color: var(--gr-accent); }
+.gr-readout {
+    position: absolute; left: 14px; bottom: 22px; z-index: 10; padding: 6px 10px;
+    font: 12px/1.5 ui-monospace, Menlo, Consolas, monospace; color: var(--gr-soft); border-radius: 9px;
+    opacity: 0; pointer-events: none; font-variant-numeric: tabular-nums; white-space: nowrap;
+}
 .gr-readout.on { opacity: 1; }
-.gr-readout b { color: #e8edf5; font-weight: 500; }
-.gr-empty { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 24px; color: #7f90ab; font-size: 14px; line-height: 1.7; pointer-events: none; }
+.gr-readout b { color: var(--gr-fg); font-weight: 500; }
+.gr-empty { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 24px; color: var(--gr-soft); font-size: 14px; line-height: 1.7; pointer-events: none; }
 .gr-empty[hidden] { display: none; }
-.gr-tip { position: absolute; display: none; pointer-events: none; z-index: 30; max-width: 300px; padding: 9px 12px;
-  color: #f1f5f9; font-size: 12px; line-height: 1.45; background: rgba(10, 17, 32, .94); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px);
-  border: 1px solid rgba(148, 163, 184, .3); border-radius: 8px; box-shadow: 0 10px 28px rgba(0, 0, 0, .45); }
-.gr-tip-head { display: flex; align-items: center; gap: 7px; margin-bottom: 3px; font-weight: 600; font-size: 12px; }
+.gr-tip {
+    position: absolute; display: none; pointer-events: none; z-index: 30; padding: 11px 13px;
+    max-width: min(300px, 100% - 20px); max-height: calc(100% - 20px); overflow: hidden;
+    color: var(--gr-fg); font-size: 12px; line-height: 1.5; border-radius: 12px;
+}
+.gr-tip-head { display: flex; align-items: center; gap: 7px; margin-bottom: 3px; font-weight: 600; font-size: 13px; }
 .gr-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
-.gr-tip-math { padding: 2px 0; font-size: 13px; color: #7fd4ff; }
-.gr-tip-note { margin-top: 2px; font-size: 11px; color: #94a3b8; }
-.gr-tip-xy { display: flex; gap: 12px; margin-top: 5px; font: 11px ui-monospace, Menlo, Consolas, monospace; color: #94a3b8; font-variant-numeric: tabular-nums; }
-.gr-tip-xy b { color: #e2e8f0; font-weight: 500; }
-.gr-tip-item + .gr-tip-item { margin-top: 7px; padding-top: 7px; border-top: 1px solid rgba(255, 255, 255, .08); }
-@media (max-width: 560px) { .gr-legend { right: 12px; top: 8px; } .gr-chip { font-size: 11px; } }
+.gr-tip-math { padding: 3px 0; font-size: 13px; }
+.gr-tip-note { overflow-wrap: anywhere; font-size: 12px; color: var(--gr-soft); }
+.gr-tip-xy { display: flex; gap: 14px; margin-top: 5px; font: 12px ui-monospace, Menlo, Consolas, monospace; color: var(--gr-soft); }
+.gr-tip-xy b { color: var(--gr-fg); font-weight: 500; }
+.gr-tip-item + .gr-tip-item { margin-top: 7px; padding-top: 7px; border-top: 1px solid var(--gr-edge); }
+@container (max-width: 590px) { .gr-readout { bottom: 74px; } }
+@container (max-width: 460px) {
+    .gr-legend { top: 10px; left: 10px; right: 10px; }
+    .gr-chip { padding: 4px 8px; font-size: 12px; }
+}
+@media (pointer: coarse), (max-width: 560px) { .gr-btn { width: 44px; height: 44px; } }
+@media (prefers-reduced-motion: no-preference) {
+    .gr-btn, .gr-chip { transition: color .15s, opacity .15s, border-color .15s, background .15s; }
+    .gr-readout { transition: opacity .12s; }
+}
 `;
 
-const PALETTE = ['#4cc2ff', '#ff9b4a', '#b794f6', '#4ade80', '#f472b6', '#facc15'];
+const PALETTE = ['#38bdf8', '#f97316', '#c084fc', '#a855f7', '#22c55e', '#f43f5e'];
 const ICONS = {
     plus: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 3v10M3 8h10"/></svg>',
     minus: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M3 8h10"/></svg>',
@@ -272,7 +313,29 @@ const ICONS = {
     home: '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8 8 3l5.5 5M4 7v6h8V7"/></svg>'
 };
 
-const BG = 'rgba(11, 19, 37, 0.9)';
+// 统一映射求解器的颜色，保留自定义曲线颜色和数学对象之间的对应关系。
+const GRAPH_THEME = {
+    light: {
+        bg: '#fafbff', label: '#ffffff', text: '#29324c', tick: '#5c6985',
+        minor: '#edf0f8', major: '#dce2ef', axis: '#838faa', probe: '#6873ce',
+        colors: {
+            '#38bdf8': '#4f5dfa', '#f97316': '#dc6615', '#c084fc': '#018b99',
+            '#a855f7': '#9246ca', '#22c55e': '#008c79', '#facc15': '#e07812',
+            '#ef4444': '#e04657', '#f87171': '#dc5364', '#f43f5e': '#d5436a',
+            '#eab308': '#bd7511', '#fbbf24': '#b66e1b', '#94a3b8': '#616e8c'
+        }
+    },
+    dark: {
+        bg: '#11182a', label: '#202942', text: '#e6ebff', tick: '#acbad7',
+        minor: '#1a2339', major: '#26324c', axis: '#7786a9', probe: '#bac3ff',
+        colors: {
+            '#38bdf8': '#8898ff', '#f97316': '#ff995e', '#c084fc': '#4cd7e2',
+            '#a855f7': '#cb95ff', '#22c55e': '#35dab5', '#facc15': '#ffbd56',
+            '#ef4444': '#ff8391', '#f87171': '#fa8695', '#f43f5e': '#ff719e',
+            '#eab308': '#ffc85e', '#fbbf24': '#ffd47e', '#94a3b8': '#b2bcd6'
+        }
+    }
+};
 
 function swatch(color, dash) {
     const d = dash && dash.length ? ` stroke-dasharray="${dash.map(v => Math.max(1.5, v * 0.6)).join(' ')}"` : '';
@@ -370,6 +433,7 @@ export class InteractiveGrapher {
 
         this.injectStyle();
         this.initDOM();
+        this.setTheme(document.documentElement.dataset.theme);
         this.initEvents();
 
         this.resize();
@@ -415,11 +479,24 @@ export class InteractiveGrapher {
         this.canvas = q('#graph-canvas');
         this.ctx = this.canvas.getContext('2d');
         this.legendContainer = q('#graph-legend');
+        this.tools = q('.gr-tools');
         this.tooltip = q('#graph-tooltip');
         this.readout = q('#graph-readout');
         this.emptyEl = q('#graph-empty');
         const cs = getComputedStyle(this.container);
         this.fontFamily = (cs.getPropertyValue('--sans') || '').trim() || '"Hanken Grotesk", "Noto Sans SC", system-ui, sans-serif';
+    }
+
+    get ink() { return GRAPH_THEME[this.theme] || GRAPH_THEME.light; }
+
+    tint(color) { return this.ink.colors[color] || color || this.ink.colors[PALETTE[0]]; }
+
+    setTheme(theme) {
+        this.theme = theme === 'dark' ? 'dark' : 'light';
+        this.wrap.dataset.theme = this.theme;
+        this.updateLegend();
+        if (this.selectedTouchPoints) this.showPointTip(this.selectedTouchPoints);
+        this.requestRender();
     }
 
     // ---------- 坐标 ----------
@@ -638,8 +715,12 @@ export class InteractiveGrapher {
 
     /** 适应当前图像（智能取景） */
     autoFit(animate = true) {
-        const target = computeSmartView(this.plotData, this.width || 600, this.height || 400);
+        // 图例与悬浮工具栏之间是可用视口，给两边的特征点预留空间。
+        const top = this.legendContainer ? this.legendContainer.offsetHeight + 10 : 0;
+        const bottom = this.tools ? this.tools.offsetHeight + 16 : 0;
+        const target = computeSmartView(this.plotData, this.width || 600, Math.max(1, (this.height || 400) - top - bottom));
         if (!target) { this.resetView(); return; }
+        target.cy += (top - bottom) / (2 * target.sy);
         if (animate) this.animateTo(target);
         else {
             this.cancelAnim();
@@ -712,7 +793,7 @@ export class InteractiveGrapher {
             if (parsed.name) body += `<span class="gr-chip-name">${escapeHtml(parsed.name)}</span>`;
             if (parsed.latex) body += `<span class="graph-legend-formula">${renderMath(parsed.latex)}</span>`;
             else if (!parsed.name) body = escapeHtml(layer.label || '');
-            chip.innerHTML = `${swatch(layer.color, layer.dash)}<span class="gr-chip-text">${body}</span>`;
+            chip.innerHTML = `${swatch(this.tint(layer.color), layer.dash)}<span class="gr-chip-text">${body}</span>`;
 
             chip.addEventListener('click', () => {
                 layer.visible = layer.visible === false;
@@ -898,7 +979,7 @@ export class InteractiveGrapher {
             const parsed = p.latex ? { name: p.name, latex: p.latex, note: p.note } : parseMathString(p.label);
             const note = p.note || parsed.note;
             return `<div class="gr-tip-item">
-                <div class="gr-tip-head"><span class="gr-dot" style="background:${p.color || '#4cc2ff'};box-shadow:0 0 8px ${p.color || '#4cc2ff'}"></span>${escapeHtml(parsed.name || p.name || '特征点')}</div>
+                <div class="gr-tip-head"><span class="gr-dot" style="background:${this.tint(p.color)}"></span>${escapeHtml(parsed.name || p.name || '特征点')}</div>
                 ${parsed.latex ? `<div class="gr-tip-math">${renderMath(parsed.latex)}</div>` : ''}
                 ${note ? `<div class="gr-tip-note">${escapeHtml(note)}</div>` : ''}</div>`;
         }).join('');
@@ -973,7 +1054,7 @@ export class InteractiveGrapher {
             const layer = best.layer;
             const parsed = layer.latex ? { name: layer.name, latex: layer.latex } : parseMathString(layer.label);
             this.tooltip.innerHTML = `
-                <div class="gr-tip-head"><span class="gr-dot" style="background:${layer.color};box-shadow:0 0 8px ${layer.color}"></span>${escapeHtml(parsed.name || '函数曲线')}</div>
+                <div class="gr-tip-head"><span class="gr-dot" style="background:${this.tint(layer.color)}"></span>${escapeHtml(parsed.name || '函数曲线')}</div>
                 <div class="gr-tip-math">${parsed.latex ? renderMath(parsed.latex) : escapeHtml(layer.label || '')}</div>
                 <div class="gr-tip-xy"><span>x <b>${formatCoord(best.x)}</b></span><span>y <b>${formatCoord(best.y)}</b></span></div>`;
             this.tooltip.style.display = 'block';
@@ -1017,7 +1098,7 @@ export class InteractiveGrapher {
         if (x < 0 || x > this.width) return;
         const ctx = this.ctx;
         ctx.save();
-        ctx.strokeStyle = 'rgba(193, 240, 238, .6)';
+        ctx.strokeStyle = this.ink.probe;
         ctx.setLineDash([4, 5]);
         ctx.beginPath();
         ctx.moveTo(x, 0);
@@ -1029,9 +1110,9 @@ export class InteractiveGrapher {
             for (const value of layer.values?.(this.probeX) ?? [evaluate(layer.fn,this.probeX)]) {
                 const y = this.y2s(value);
                 if (!Number.isFinite(y) || y < 0 || y > this.height) continue;
-                ctx.fillStyle = layer.color;
+                ctx.fillStyle = this.tint(layer.color);
                 ctx.lineWidth = 2;
-                ctx.strokeStyle = '#fff';
+                ctx.strokeStyle = this.ink.bg;
                 ctx.beginPath();
                 ctx.arc(x, y, 5, 0, 2 * Math.PI);
                 ctx.fill();
@@ -1041,13 +1122,31 @@ export class InteractiveGrapher {
         ctx.restore();
     }
 
+    overlayRects() {
+        const rects = [];
+        const bounds = this.canvas.getBoundingClientRect();
+        const overlays = [...(this.legendContainer?.children || []), this.tools];
+        if (this.readout?.classList.contains('on')) overlays.push(this.readout);
+        for (const overlay of overlays) {
+            if (!overlay) continue;
+            const rect = overlay.getBoundingClientRect();
+            rects.push({x:rect.left-bounds.left-4,y:rect.top-bounds.top-4,w:rect.width+8,h:rect.height+8});
+        }
+        return rects;
+    }
+
     halo(text, x, y) {
         const ctx = this.ctx;
+        const w = ctx.measureText(text).width, h = 15;
+        const left = x - (ctx.textAlign === 'right' ? w : ctx.textAlign === 'center' ? w/2 : 0);
+        const top = y - (ctx.textBaseline === 'bottom' ? h : ctx.textBaseline === 'middle' ? h/2 : 0);
+        if (this.labelRects.some(r => left < r.x + r.w && left + w > r.x && top < r.y + r.h && top + h > r.y)) return;
         ctx.lineJoin = 'round';
         ctx.lineWidth = 3.5;
-        ctx.strokeStyle = BG;
+        ctx.strokeStyle = this.ink.bg;
         ctx.strokeText(text, x, y);
         ctx.fillText(text, x, y);
+        this.labelRects.push({x:left-2, y:top-2, w:w+4, h:h+4});
     }
 
     drawGrid() {
@@ -1070,15 +1169,18 @@ export class InteractiveGrapher {
             return true;
         };
         ctx.lineWidth = 1;
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.06)';
+        ctx.strokeStyle = this.ink.minor;
         if (!this.hideGrid && lines(true)) ctx.stroke();
-        ctx.strokeStyle = 'rgba(148, 163, 184, 0.15)';
+        ctx.strokeStyle = this.ink.major;
         if (!this.hideGrid) { lines(false); ctx.stroke(); }
 
         // 坐标轴
         const ox = this.x2s(0), oy = this.y2s(0);
-        const axisColor = 'rgba(214, 224, 238, 0.62)';
-        ctx.strokeStyle = axisColor; ctx.fillStyle = axisColor; ctx.lineWidth = 1.4;
+        this.labelRects = this.overlayRects();
+        const axisTop = this.labelRects.reduce((top, r) =>
+            r.y < H / 3 && r.x < ox + 19 && r.x + r.w > ox + 9 ? Math.max(top, r.y + r.h + 3) : top, 8);
+        const axisColor = this.ink.axis;
+        ctx.strokeStyle = axisColor; ctx.fillStyle = axisColor; ctx.lineWidth = 1.2;
         const xAxisVisible = oy >= 0 && oy <= H, yAxisVisible = ox >= 0 && ox <= W;
         ctx.beginPath();
         if (xAxisVisible) { ctx.moveTo(0, oy); ctx.lineTo(W - 2, oy); }
@@ -1095,9 +1197,9 @@ export class InteractiveGrapher {
         if (yAxisVisible) arrow(ox, 1, 0, -1);
 
         // 刻度与数字
-        ctx.font = `500 11px ${this.fontFamily}`;
-        ctx.fillStyle = '#9fb0c8';
-        ctx.strokeStyle = 'rgba(214, 224, 238, 0.55)';
+        ctx.font = `500 12px ${this.fontFamily}`;
+        ctx.fillStyle = this.ink.tick;
+        ctx.strokeStyle = this.ink.axis;
         ctx.lineWidth = 1;
         const labelY = xAxisVisible ? Math.min(oy + 7, H - 16) : (oy < 0 ? 7 : H - 16);
         const above = xAxisVisible && oy + 7 > H - 16;
@@ -1121,7 +1223,7 @@ export class InteractiveGrapher {
             if (!leftSide) ctx.textAlign = 'left';
             this.halo(formatTick(y, stepY), leftSide ? labelX : ox + 8, py);
         }
-        ctx.strokeStyle = 'rgba(214, 224, 238, 0.55)';
+        ctx.strokeStyle = this.ink.axis;
         ctx.lineWidth = 1;
         ctx.stroke(tickPath);
 
@@ -1130,10 +1232,10 @@ export class InteractiveGrapher {
             ctx.textAlign = 'right'; ctx.textBaseline = 'top';
             this.halo('0', ox - 7, oy + 6);
         }
-        ctx.font = `italic 500 13px "Newsreader", Georgia, serif`;
-        ctx.fillStyle = '#c3cfe0';
+        ctx.font = `italic 500 16px Georgia, serif`;
+        ctx.fillStyle = this.ink.text;
         if (xAxisVisible) { ctx.textAlign = 'right'; ctx.textBaseline = 'bottom'; this.halo('x', W - 14, oy - 8); }
-        if (yAxisVisible) { ctx.textAlign = 'left'; ctx.textBaseline = 'top'; this.halo('y', ox + 9, 8); }
+        if (yAxisVisible) { ctx.textAlign = 'left'; ctx.textBaseline = 'top'; this.halo('y', ox + 9, axisTop); }
     }
 
     drawAreas(t) {
@@ -1151,7 +1253,8 @@ export class InteractiveGrapher {
 
             ctx.save();
             ctx.globalAlpha = t;
-            const base = area.color || 'rgba(76,194,255,0.22)';
+            const layer = this.plotData.layers.find(l => l.id === area.layerId);
+            const base = layer ? this.tint(layer.color) : area.color || this.tint();
             const m = base.match(/rgba?\(([^)]+)\)/);
             const alpha = m && m[1].split(',')[3] ? parseFloat(m[1].split(',')[3]) : 0.25;
             const grad = ctx.createLinearGradient(0, 0, 0, this.height);
@@ -1167,7 +1270,7 @@ export class InteractiveGrapher {
 
             // 积分区间边界：虚线
             ctx.setLineDash([3, 4]);
-            ctx.strokeStyle = withAlpha(base, 0.9).replace(/[\d.]+\)$/, '0.55)');
+            ctx.strokeStyle = withAlpha(base, 0.55);
             ctx.lineWidth = 1;
             ctx.beginPath();
             [area.from, area.to].forEach(bx => {
@@ -1190,7 +1293,7 @@ export class InteractiveGrapher {
             if (!hasV && !hasH) return;
             ctx.save();
             ctx.setLineDash(layer.dash || [7, 6]);
-            ctx.strokeStyle = withAlpha(layer.color, 0.75);
+            ctx.strokeStyle = withAlpha(this.tint(layer.color), 0.75);
             ctx.lineWidth = 1.5;
             ctx.beginPath();
             if (hasV) { const px = Math.round(this.x2s(layer.vline)) + 0.5; ctx.moveTo(px, 0); ctx.lineTo(px, this.height); }
@@ -1222,13 +1325,13 @@ export class InteractiveGrapher {
             const fn = layer.fn;
             if (fn.wave && 2*Math.PI*sx/Math.abs(fn.wave.a)<2 && ctx.fillRect) {
                 // 一个周期已小于两个像素，显示真实振幅范围，避免画出伪低频曲线。
-                ctx.fillStyle=withAlpha(layer.color,.28);
+                ctx.fillStyle=withAlpha(this.tint(layer.color),.28);
                 ctx.fillRect(0,this.y2s(1),this.width,2*sy);
                 return;
             }
             if (fn.inverseWave && ctx.fillRect) {
                 const half=Math.sqrt(Math.abs(fn.inverseWave.a)*sx*.25/Math.PI);
-                ctx.fillStyle=withAlpha(layer.color,.28);
+                ctx.fillStyle=withAlpha(this.tint(layer.color),.28);
                 ctx.fillRect(this.x2s(0)-half,this.y2s(1),2*half,2*sy);
             }
             let cached = this.layerPaths.get(layer);
@@ -1260,11 +1363,11 @@ export class InteractiveGrapher {
             const width = Math.min(layer.lineWidth || 2.4,Math.max(.8,(cached.period??Infinity)/7)) + (focused ? 0.8 : 0);
             ctx.setLineDash(layer.dash || []);
             if (!quick && !layer.guide && !(cached.period<16)) {          // 柔和的外发光
-                ctx.strokeStyle = withAlpha(layer.color, focused ? 0.28 : 0.14);
-                ctx.lineWidth = width + 6;
+                ctx.strokeStyle = withAlpha(this.tint(layer.color), focused ? 0.16 : 0.07);
+                ctx.lineWidth = width + 4;
                 ctx.stroke(path);
             }
-            ctx.strokeStyle = layer.color;
+            ctx.strokeStyle = this.tint(layer.color);
             ctx.lineWidth = width;
             ctx.stroke(path);
         });
@@ -1299,29 +1402,29 @@ export class InteractiveGrapher {
             if (sx < -20 || sx > this.width + 20 || sy < -20 || sy > this.height + 20) return;
             const highlighted = this.selectedTouchPoints || this.hoveredPoint;
             const hovered = highlighted?.some(h => Math.hypot(h.x - p.x, h.y - p.y) < 1e-5);
-            const r = hovered ? 6.5 : 5;
-            const color = p.color || '#4cc2ff';
+            const r = hovered ? 6 : 4.8;
+            const color = this.tint(p.color);
 
-            ctx.fillStyle = withAlpha(color, hovered ? 0.38 : 0.2);
+            ctx.fillStyle = withAlpha(color, hovered ? 0.24 : 0.11);
             ctx.beginPath(); ctx.arc(sx, sy, r + (hovered ? 6 : 4.5), 0, Math.PI * 2); ctx.fill();
 
             ctx.beginPath(); ctx.arc(sx, sy, r, 0, Math.PI * 2);
             if (p.style === 'hollow') {
-                ctx.fillStyle = '#0b1325'; ctx.fill();
+                ctx.fillStyle = this.ink.bg; ctx.fill();
                 ctx.strokeStyle = color; ctx.lineWidth = 2.4; ctx.stroke();
             } else {
                 ctx.fillStyle = color; ctx.fill();
-                ctx.strokeStyle = '#f8fafc'; ctx.lineWidth = 2; ctx.stroke();
+                ctx.strokeStyle = this.ink.bg; ctx.lineWidth = 2; ctx.stroke();
             }
         });
 
         if (this.hoveredCurve && !this.hoveredPoint) {
             const hc = this.hoveredCurve, sx = this.x2s(hc.x), sy = this.y2s(hc.y);
-            ctx.fillStyle = withAlpha(hc.layer.color, 0.3);
+            ctx.fillStyle = withAlpha(this.tint(hc.layer.color), 0.18);
             ctx.beginPath(); ctx.arc(sx, sy, 10, 0, Math.PI * 2); ctx.fill();
             ctx.beginPath(); ctx.arc(sx, sy, 4.5, 0, Math.PI * 2);
-            ctx.fillStyle = hc.layer.color; ctx.fill();
-            ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.8; ctx.stroke();
+            ctx.fillStyle = this.tint(hc.layer.color); ctx.fill();
+            ctx.strokeStyle = this.ink.bg; ctx.lineWidth = 1.8; ctx.stroke();
         }
         ctx.restore();
     }
@@ -1337,12 +1440,8 @@ export class InteractiveGrapher {
         const ctx = this.ctx;
         ctx.font = `500 11px ui-monospace, "SF Mono", Menlo, Consolas, monospace`;
         ctx.textBaseline = 'middle';
-        const taken = [];
-        const bounds = this.canvas.getBoundingClientRect();
-        for (const chip of this.legendContainer?.children || []) {
-            const rect = chip.getBoundingClientRect();
-            taken.push({x:rect.left-bounds.left,y:rect.top-bounds.top,w:rect.width,h:rect.height});
-        }
+        const taken = this.labelRects.slice();
+        for (const { sx, sy } of shown) taken.push({ x:sx - 8, y:sy - 8, w:16, h:16 });
         const marked = [];
         const labelLimit=shown.length>12 ? Math.max(2,Math.floor(this.width/135)) : 9;
         if (shown.length>12) {
@@ -1355,21 +1454,23 @@ export class InteractiveGrapher {
             if (marked.length >= labelLimit || marked.some(q=>Math.hypot(q.sx-sx,q.sy-sy)<2)) return;
             marked.push({sx,sy});
             const text = `(${formatCoord(p.x)}, ${formatCoord(p.y)})`;
-            const w = ctx.measureText(text).width + 12, h = 18;
-            const tries = [[10, -22], [10, 8], [-w - 10, -22], [-w - 10, 8]];
+            const w = ctx.measureText(text).width + 14, h = 22;
+            const [near, far] = sx < this.width / 2 - 5 ? [-w-10, 10] : [10, -w-10];
+            const [first, second] = sy <= this.height / 2 ? [-29, 8] : [8, -29];
+            const tries = [[near, first], [near, second], [far, first], [far, second], [-w/2, -35], [-w/2, 13]];
             for (const [dx, dy] of tries) {
                 const rect = { x: sx + dx, y: sy + dy, w, h };
                 if (rect.x < 4 || rect.x + w > this.width - 4 || rect.y < 4 || rect.y + h > this.height - 4) continue;
                 if (taken.some(r => rect.x < r.x + r.w && rect.x + rect.w > r.x && rect.y < r.y + r.h && rect.y + rect.h > r.y)) continue;
                 taken.push(rect);
-                ctx.fillStyle = 'rgba(11, 19, 37, 0.82)';
+                ctx.fillStyle = withAlpha(this.ink.label, 0.96);
                 ctx.beginPath();
                 if (ctx.roundRect) ctx.roundRect(rect.x, rect.y, w, h, 5); else ctx.rect(rect.x, rect.y, w, h);
                 ctx.fill();
-                ctx.strokeStyle = withAlpha(p.color || '#4cc2ff', 0.55);
+                ctx.strokeStyle = withAlpha(this.tint(p.color), 0.32);
                 ctx.lineWidth = 1; ctx.stroke();
-                ctx.fillStyle = '#e8edf5'; ctx.textAlign = 'left';
-                ctx.fillText(text, rect.x + 6, rect.y + h / 2 + 0.5);
+                ctx.fillStyle = this.ink.text; ctx.textAlign = 'left';
+                ctx.fillText(text, rect.x + 7, rect.y + h / 2 + 0.5);
                 break;
             }
         });

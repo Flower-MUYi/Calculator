@@ -1,0 +1,491 @@
+/* 数学推演台 · 页面与编辑器 */
+:root {
+    color-scheme: light;
+    --paper:#f4f6fc;
+    --panel:#fff;
+    --bar:rgba(255,255,255,.92);
+    --ink:#19213a;
+    --muted:#66728a;
+    --faint:#707e99;
+    --line:#e2e7f1;
+    --edge:#dbe1ef;
+    --button:#f6f8fc;
+    --soft:#eff2ff;
+    --pastel:#e3eaff;
+    --art:#becdfb;
+    --accent:#515bee;
+    --strong:#404ada;
+    --warn:#bf4137;
+    --dots:#647ac00f;
+    --sky:#e7edff99;
+    --lilac:#eee9ff88;
+    --shadow:0 1px 3px #17245305,0 7px 22px -10px #18234c0e;
+    --gap:22px;
+    --pad:26px;
+    --radius:20px;
+    --sans:Inter,-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei UI","Microsoft YaHei","Noto Sans CJK SC",system-ui,sans-serif;
+}
+:root[data-theme=dark] {
+    color-scheme:dark;
+    --paper:#0e1321;
+    --panel:#181f31;
+    --bar:#141b2cec;
+    --ink:#edf2ff;
+    --muted:#b0bdd6;
+    --faint:#93a1bf;
+    --line:#2a364f;
+    --edge:#354263;
+    --button:#202a40;
+    --soft:#29355a;
+    --pastel:#303e66;
+    --art:#556999;
+    --accent:#a0adff;
+    --strong:#b0b9ff;
+    --warn:#ff9c8c;
+    --dots:#93adff0c;
+    --sky:#18244988;
+    --lilac:#29204566;
+    --shadow:0 8px 22px -12px #02081880;
+}
+* {box-sizing:border-box}
+[hidden] {display:none!important}
+html {-webkit-text-size-adjust:100%;scrollbar-width:thin;scrollbar-color:var(--edge) var(--paper)}
+body {
+    margin:0;background:var(--paper);color:var(--ink);
+    font:15px/1.55 var(--sans);
+    min-height:100vh;
+    -webkit-font-smoothing:antialiased;
+}
+body::before {
+    content:"";position:fixed;inset:0;z-index:-1;
+    background:radial-gradient(var(--dots) 1px,transparent 1.2px) 0 0 / 20px 20px,
+        radial-gradient(ellipse at 5% 6%,var(--sky),transparent 52%),
+        radial-gradient(ellipse at 100% 92%,var(--lilac),transparent 50%);
+}
+::selection {background:#91a9fe50}
+:focus-visible {outline:3px solid #7085f9;outline-offset:3px}
+h1,h2,h3,p,ol {margin:0}
+ol {padding:0}
+button,input,select {font:inherit;color:inherit}
+a,button,select,summary {touch-action:manipulation;-webkit-tap-highlight-color:transparent}
+button,summary,select {cursor:pointer}
+button,summary {
+    border:0;background:none;padding:0;
+    display:inline-flex;align-items:center;justify-content:center;gap:7px;
+    text-align:center;
+    border-radius:9px;user-select:none;
+    transition:background .16s,color .16s,box-shadow .16s,transform .16s;
+}
+button:disabled {cursor:default;opacity:.43}
+button:active:not(:disabled) {transform:scale(.97)}
+summary {list-style:none}
+summary::-webkit-details-marker {display:none}
+.ico {width:19px;height:19px;fill:none;stroke:currentColor;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round;flex:none;vertical-align:middle}
+.icon-btn,.panel-head button[data-close],.edit-tools :is(#undo,#redo) {width:34px;height:34px;flex:none}
+.divider {display:block;width:1px;height:18px;background:var(--line);margin:0 8px;flex:none}
+.shell {width:min(92%,1320px);margin-inline:auto}
+.masthead {background:var(--bar);border-bottom:1px solid var(--line)}
+.bar,.brand,.nav,.status,.panel-head,.edit-tools,.actions,.graph-actions,.graph-bottom,.graph-note,.modes,h2 {display:flex;align-items:center}
+.bar,.panel-head,.graph-bottom {justify-content:space-between}
+.bar {min-height:78px}
+.brand {gap:12px;white-space:nowrap}
+.mark {width:44px;height:42px}
+h1 {font-size:23px;letter-spacing:.04em;font-weight:720}
+.nav {gap:6px;font-size:14px}
+.nav button {min-height:38px;padding-inline:11px;color:var(--muted);font-weight:500}
+.nav .icon-btn {width:38px}
+.nav .divider {margin:0 11px}
+.status {font-size:13px;gap:9px;white-space:nowrap;color:var(--muted);margin-right:7px}
+.status::before {content:"";width:7px;height:7px;border-radius:50%;background:#f9b34b}
+.status[data-state=ready]::before {background:#1fc18e;box-shadow:0 0 0 4px #2ad89b15}
+.status[data-state=error]::before {background:var(--warn)}
+:root:not([data-theme=dark]) .sun,[data-theme=dark] .moon,
+[aria-pressed=false] .contract,[aria-pressed=true] .expand,
+[aria-pressed=false] .pause,[aria-pressed=true] .play {display:none}
+.layout {
+    display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.08fr);
+    gap:var(--gap);align-items:start;padding-block:clamp(24px,4vh,52px) 40px;
+}
+.workbook {display:flex;flex-direction:column;gap:var(--gap);min-width:0}
+/* 无图的题目把右栏留给推导，输入框在编辑和计算之间保持原位。 */
+@media(min-width:901px) {
+    .layout:has(.stage[hidden]) {grid-template-rows:auto auto 1fr}
+    .layout:has(.stage[hidden]) .workbook {display:contents}
+    .layout:has(.stage[hidden]) .derivation {grid-column:2;grid-row:1/4}
+    .debug {min-width:0}
+}
+.sheet {min-width:0;background:var(--panel);box-shadow:var(--shadow);border:1px solid var(--line);border-radius:var(--radius);padding:var(--pad)}
+.panel-head {min-width:0;gap:10px;min-height:34px}
+h2 {font-size:18px;letter-spacing:.015em;font-weight:650;gap:11px;line-height:1.4}
+.tile {display:grid;place-items:center;color:var(--accent);width:34px;height:34px;border-radius:10px;background:var(--soft);flex:none}
+.tile .ico {width:21px;height:21px}
+.edit-tools,.graph-actions,#toggleSteps,.btn-quiet {color:var(--muted);font-size:13px}
+.edit-tools {gap:2px;margin-right:-7px}
+.edit-tools button,#toggleSteps,.btn-quiet {min-height:34px;padding:0 8px;gap:6px}
+.edit-tools .ico {width:17px;height:17px}
+.edit-tools .divider {margin-inline:7px;height:15px}
+#clearFormula:hover:not(:disabled),#eraseHistory:hover:not(:disabled) {color:var(--warn);background:#f1635710}
+.entry {padding-bottom:0}
+.formula-field {
+    position:relative;display:flex;align-items:center;min-height:106px;
+    border:1px solid var(--edge);background:color-mix(in srgb,var(--button) 66%, var(--panel));
+    margin:21px 0 13px;border-radius:14px;
+    transition:background .16s,border .16s,box-shadow .16s;
+}
+.formula-field:focus-within {border-color:#818fff;background:var(--panel);box-shadow:0 0 0 4px #6978ff14}
+#myMathInput {
+    flex:1;width:100%;min-width:0;min-height:104px;padding:15px 12px 15px 16px;
+    display:block;align-content:center;
+    outline:0;border:0;border-radius:inherit;
+    font-size:1.74rem;background:transparent;color:var(--ink);
+    --primary:var(--accent);--caret-color:var(--accent);
+    --selection-background-color:#92a9ff57;--placeholder-color:var(--accent);
+}
+#myMathInput::part(container) {width:100%;min-width:0;align-items:center}
+#myMathInput::part(virtual-keyboard-toggle),#myMathInput::part(menu-toggle) {color:var(--muted);border-radius:7px;opacity:.85}
+.field-placeholder {position:absolute;left:21px;font-size:16px;letter-spacing:.01em;pointer-events:none;user-select:none;color:var(--faint)}
+.formula-field[data-empty=false] .field-placeholder,.formula-field:focus-within .field-placeholder,.mobile-menu-trigger {display:none}
+#quick {display:grid;grid-template-columns:repeat(8,minmax(0,1fr));gap:8px}
+#quick button {font-size:16px;background:var(--button);min-width:0;height:46px;border:1px solid var(--line);border-radius:10px;color:var(--ink)}
+#quick .katex {font-size:1.12em}
+#quick button:nth-child(7) .katex {font-size:1.35em}
+.actions {gap:14px;margin-top:21px}
+.method {
+    flex:1;min-width:0;position:relative;
+    display:flex;align-items:center;
+    border:1px solid var(--edge);border-radius:11px;
+}
+.method .ico {position:absolute;left:15px;color:var(--muted);pointer-events:none}
+.method .chevron {left:auto;right:13px;width:17px}
+#method {
+    width:100%;min-width:0;appearance:none;outline:0;
+    background:transparent;border:0;opacity:1;
+    height:48px;padding:0 38px 0 43px;font-size:15px;font-weight:500;
+    color:var(--ink);-webkit-text-fill-color:var(--ink);text-overflow:ellipsis;
+}
+.method:focus-within {box-shadow:0 0 0 3px #5967ff22;border-color:var(--accent)}
+#method:disabled {cursor:default}
+#method option {background:var(--panel);color:var(--ink)}
+.btn-run {
+    flex:0 0 41%;color:white;
+    min-height:50px;font-size:16px;font-weight:600;letter-spacing:.04em;
+    gap:14px;border-radius:11px;
+    background:linear-gradient(112deg,#446bff,#5e51eb);
+    box-shadow:0 5px 11px -4px #5055ef57,inset 0 1px 1px #ffffff40;
+}
+.btn-run .arrow {stroke-width:2;transition:transform .18s}
+.btn-run:disabled {opacity:.7;cursor:wait}
+.examples {margin-top:22px;border-top:1px solid var(--line)}
+.examples summary,.debug summary {display:flex;justify-content:start;gap:10px;min-height:63px;text-align:left}
+.examples summary {font-size:15px;font-weight:550}
+.examples .book {color:var(--accent)}
+#exampleCount {font-size:12px;font-weight:550;color:var(--muted);background:var(--button);line-height:21px;border-radius:7px;padding:0 7px;font-variant-numeric:tabular-nums}
+.examples small {margin-left:auto;font-size:13px;color:var(--muted);font-weight:400}
+.examples small::after {content:"展开"}
+.examples[open] small::after {content:"收起"}
+summary .chevron,#toggleSteps .chevron {width:16px;color:var(--muted);transition:transform .22s}
+details[open]>summary .chevron,#toggleSteps[aria-expanded=true] .chevron {transform:rotate(180deg)}
+#topics {display:flex;gap:4px;flex-wrap:wrap;padding-bottom:15px}
+#topics button {font-size:13px;min-height:32px;padding:0 11px;border-radius:8px;color:var(--muted)}
+#topics button[aria-pressed=true] {background:var(--soft);color:var(--strong);font-weight:600}
+.chips {position:relative;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;max-height:min(475px,55dvh);overflow:auto;margin-bottom:var(--pad);scrollbar-width:thin;padding:3px}
+.chip {
+    flex-direction:column;align-items:start;font-size:13px;color:var(--muted);font-weight:500;
+    border:1px solid var(--line);border-radius:12px;text-align:left;padding:12px 15px;min-width:0;
+}
+.chip div {color:var(--ink);max-width:100%;overflow-x:auto;scrollbar-width:thin;padding:3px 0}
+.chip .katex {font-size:1.25em}
+.chip:focus-visible {outline-offset:0}
+
+/* 结果和步骤 */
+.answer {min-width:0;scroll-margin-top:12px}
+.answer-head {flex-wrap:wrap}
+.waiting {display:none}
+[data-mode=idle] .waiting {display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:clamp(176px,23vh,255px);gap:5px;color:var(--muted);text-align:center}
+.waiting svg {width:164px;margin-bottom:4px}
+.waiting strong {font-weight:550;font-size:16px;color:var(--muted)}
+.waiting p {color:var(--faint);font-size:14px}
+.type-badge,.step-tag {color:var(--strong);background:var(--soft);font-size:12px;line-height:1.4;border-radius:6px;padding:4px 8px;letter-spacing:0;font-weight:500}
+.meta {color:var(--faint);font-variant-numeric:tabular-nums}
+#copyBtn {color:var(--accent);margin-left:6px}
+#resultOutput:not(:empty),.step-math {
+    overflow:auto;overscroll-behavior-x:contain;
+    max-width:100%;border-radius:12px;scrollbar-width:thin;
+}
+#resultOutput:not(:empty) {margin-top:20px;font-size:1.38rem;background:var(--soft);color:var(--strong);padding:22px;text-align:center}
+#resultOutput .hl {display:block;width:max-content;min-width:100%}
+#resultOutput .katex-display,.step-math .katex-display {width:max-content;min-width:100%;margin:.15em 0}
+#resultOutput .katex-display>.katex,.step-math .katex-display>.katex {display:block;width:max-content;margin-inline:auto}
+[data-mode=error] #resultOutput:not(:empty) {text-align:left;font-size:15px;color:var(--warn);background:#f9846710;overflow-wrap:anywhere}
+#answerTitle {scroll-margin-top:24px}
+.steps {list-style:none;margin-top:24px}
+.step {position:relative;padding:0 0 24px 43px;--tone:var(--accent);--tint:var(--soft)}
+.step:last-child {padding-bottom:0}
+.step:not(:last-child)::before {content:"";position:absolute;top:34px;bottom:6px;left:14px;width:1px;background:var(--edge)}
+.step-no {position:absolute;left:0;top:0;width:29px;height:29px;border:1px solid var(--line);border-radius:50%;display:grid;place-items:center;font-size:13px;font-weight:600;color:var(--muted)}
+.step-title {line-height:1.8;min-height:30px;font-weight:500;overflow-wrap:anywhere}
+.step-tag {display:inline-block;color:var(--tone);background:var(--tint);margin-right:9px}
+.step-title .katex {display:inline-block;vertical-align:middle;font-size:1em;max-width:100%;overflow-x:auto;padding-block:.18em}
+.step-math:not(:empty) {background:var(--button);padding:15px 17px;margin-top:10px;font-size:1.06rem}
+.step[data-kind=check] {--tone:#099678;--tint:#11c19919}
+.step[data-kind=warn] {--tone:var(--warn);--tint:#ff835915}
+.step[data-kind=conclusion] .step-no {color:white;background:#555fed;border:none}
+.step[data-kind=conclusion] .step-math {background:var(--soft);color:var(--strong)}
+.step.reveal {animation:arrive .26s ease-out backwards;animation-delay:calc(25ms * var(--i))}
+@keyframes arrive {from{opacity:0;transform:translateY(5px)}}
+.debug {font-size:13px;color:var(--muted)}
+.debug summary {min-height:36px;padding:0 9px;width:fit-content}
+.debug pre {padding:18px;background:var(--panel);border:1px solid var(--line);border-radius:12px;max-height:300px;overflow:auto;white-space:pre-wrap;word-break:break-all}
+.katex {position:relative}
+.raw-math {font-family:monospace;font-size:13px;overflow-wrap:anywhere}
+/* 画板 */
+.stage {
+    display:flex;flex-direction:column;position:sticky;top:20px;
+    height:clamp(580px,calc(100dvh - 150px),790px);padding-bottom:19px;
+}
+.stage-head {margin-bottom:21px}
+.graph-actions {gap:4px}
+.graph-actions .divider {margin-inline:9px 5px}
+.graph-actions .icon-btn[aria-pressed=true] {color:var(--accent)}
+.modes {border-radius:10px;background:var(--button);border:1px solid var(--line);padding:3px;gap:2px}
+.modes button {min-width:44px;min-height:26px;border-radius:7px;font:600 13px var(--sans);letter-spacing:.03em}
+.modes button[aria-pressed=true] {color:var(--strong);background:var(--panel);box-shadow:0 1px 5px #2a397622}
+.stage[data-demo=false] :is(.modes,.divider:not(.plot-tools .divider),#switchDemo) {display:none}
+.stage[data-view="3d"] #graphContainer,.stage[data-view="2d"] #surface {display:none}
+.graph-frame {position:relative;flex:1;min-height:0;border-radius:14px;border:1px solid var(--line);overflow:hidden;isolation:isolate}
+#graphContainer,#surface,#surfaceCanvas {width:100%;height:100%;position:absolute;inset:0}
+#surface {background:radial-gradient(ellipse at 48% 26%,var(--panel),transparent 77%),linear-gradient(143deg,#f1f6ff,#f5f7ff 40%,#edf1fd)}
+[data-theme=dark] #surface {background:radial-gradient(ellipse at 48% 26%,#1c2948,#11182a 90%)}
+#surfaceCanvas {display:block;cursor:grab;touch-action:none;outline-offset:-4px}
+#surfaceCanvas.grabbing {cursor:grabbing}
+.legend {
+    position:absolute;left:16px;top:16px;max-width:calc(100% - 32px);padding:7px 12px;display:flex;align-items:center;gap:10px;
+    border-radius:10px;border:1px solid var(--line);color:var(--ink);background:var(--bar);backdrop-filter:blur(8px);
+    font-size:13px;overflow:auto;scrollbar-width:thin;box-shadow:0 2px 8px #15266b06;
+}
+.legend::before {content:"";width:9px;height:9px;background:linear-gradient(135deg,#41dfe1,#4c53f7 75%);border-radius:50%;flex:none}
+.legend>span:not(.katex){color:var(--muted);font-size:12px;white-space:nowrap}
+.legend .katex {font-size:1.18em}
+.plot-tools {
+    display:flex;align-items:center;position:absolute;bottom:16px;left:50%;transform:translateX(-50%);
+    padding:2px;background:var(--bar);backdrop-filter:blur(8px);border:1px solid var(--edge);border-radius:12px;
+    color:var(--muted);box-shadow:0 4px 14px #1e315414,0 1px 3px #1e31540a;
+}
+.plot-tools button {width:40px;height:40px}
+.plot-tools .divider {margin-inline:3px}
+#rotate3[aria-pressed=true] {color:var(--accent);background:var(--soft)}
+.graph-bottom {flex-wrap:wrap;margin-top:14px;gap:6px}
+.graph-note,#switchDemo {gap:7px;font-size:13px;color:var(--muted);min-height:32px}
+.graph-bottom .ico {width:16px;height:16px}
+#switchDemo {padding-inline:8px;margin-right:-7px;color:var(--strong)}
+.graph-open {overflow:hidden}
+.stage.expanded {position:fixed;z-index:80;inset:16px;margin:0;height:auto;box-shadow:0 0 0 30px #11152db3}
+#probe {display:flex;align-items:center;gap:14px;flex-wrap:wrap;color:var(--muted);font-size:14px;margin-top:16px}
+#probe label {display:flex;align-items:center;gap:10px}
+#probe output {font-size:13px;color:var(--strong);font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+input {background:var(--button);border:1px solid var(--edge);border-radius:9px;padding:8px 11px;min-width:0;width:112px;color:var(--ink)}
+input:focus {outline:none;border-color:var(--accent)}
+/* 与页面主题一致的 MathLive 键盘 */
+.ML__keyboard {
+    --keyboard-background:var(--button);
+    --keycap-background:var(--panel);
+    --keycap-background-hover:var(--soft);
+    --keycap-background-pressed:#515bee;
+    --keycap-text:var(--ink);
+    --keycap-text-hover:var(--strong);
+    --keycap-border:var(--line);
+    --keycap-border-bottom:var(--edge);
+    --keycap-secondary-background:var(--pastel);
+    --keycap-secondary-border:var(--line);
+    --keycap-secondary-text:var(--ink);
+    --keycap-secondary-background-hover:var(--art);
+    --keycap-shift-color:var(--strong);
+    --keyboard-accent-color:var(--accent);
+}
+.ML__keyboard .MLK__toolbar {--_toolbar-text:var(--muted);--_toolbar-background-hover:var(--soft);color:var(--muted)}
+.ML__keyboard .MLK__toolbar .layer-switch {color:var(--muted)}
+@media(max-width:560px) {
+    .ML__keyboard .MLK__keycap.small > .ML__latex {font-size:clamp(9px,2.7vw,15px)}
+}
+.ML__keyboard .MLK__plate {background:var(--button);box-shadow:0 -2px 16px #14255d14;border-top:1px solid var(--line)}
+/* 对话框和菜单 */
+dialog {border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:var(--radius);padding:var(--pad);box-shadow:0 24px 72px #141d4940}
+dialog::backdrop {background:#131c3745;backdrop-filter:blur(4px)}
+dialog[open] {animation:arrive .18s ease-out}
+.popover {width:min(490px,93vw);max-height:85dvh;overflow:auto}
+.popover .panel-head {margin-bottom:21px}
+.popover h3 {margin:18px 0 6px;font-size:15px}
+.popover p {font-size:14px;color:var(--muted);line-height:1.9}
+kbd {border:1px solid var(--line);border-radius:5px;padding:1px 5px;background:var(--button)}
+#records {position:relative;max-height:47dvh;overflow:auto;display:grid;gap:10px}
+#records>p {padding:50px 0;text-align:center}
+#records button {display:flex;flex-direction:column;align-items:start;min-width:0;padding:14px;background:var(--button);overflow:auto}
+#records button>span:first-child {font-size:12px;color:var(--muted)}
+.history-tail {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;font-size:13px;color:var(--muted);margin-top:16px}
+.history-tail button {min-height:36px;padding:0 7px}
+.matrix-size-fields {display:flex;gap:14px;margin-top:20px}
+.matrix-size-fields label {display:grid;gap:6px;min-width:0;color:var(--muted)}
+.matrix-size-fields input {width:100%;font-size:16px}
+#matrixSizeDialog {width:min(360px,92vw)}
+#matrixSizeDialog button {flex:1;min-height:44px}
+#mobileMathMenu {position:fixed;inset:auto;margin:0;padding:0;border-radius:16px;max-width:none;box-shadow:0 12px 42px #1d29692e}
+#mobileMathMenu[open] {display:flex;flex-direction:column;overflow:hidden}
+#mobileMathMenu::backdrop {background:#1827450f;backdrop-filter:none}
+.mobile-menu-header {display:flex;align-items:center;gap:6px;padding:4px 8px;border-bottom:1px solid var(--line)}
+.mobile-menu-header strong {flex:1;padding-left:8px}
+.mobile-menu-header button {min-width:44px;min-height:40px;color:var(--accent)}
+#mobileMathItems {position:relative;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:6px;scrollbar-width:thin}
+#mobileMathItems button {display:flex;justify-content:start;gap:8px;width:100%;min-height:44px;padding:6px 10px;text-align:left;color:inherit;font-size:14px}
+#mobileMathItems button[aria-haspopup]::after {content:"";width:7px;height:7px;margin-left:auto;border:solid var(--faint);border-width:1.5px 1.5px 0 0;transform:rotate(45deg)}
+#mobileMathItems .mobile-formula-row {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,56%);min-height:54px;padding:5px 8px}
+.mobile-formula-preview {display:grid;place-items:center;min-height:40px;padding:6px;border-radius:8px;background:var(--soft);color:var(--strong);font-size:.93rem;overflow:hidden}
+.mobile-formula-preview[data-wide] {font-size:.68rem}
+#mobileMathItems button.template-link {gap:12px;min-height:48px;font-weight:550}
+#mobileMathItems .template-link + button:not(.template-link) {border-top:1px solid var(--line);margin-top:5px;padding-top:11px;border-radius:0}
+#mobileMathItems h3 {margin:8px;font-size:.8rem;color:var(--muted)}
+.mobile-size-grid {display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:4px;padding:3px}
+#mobileMathItems .mobile-size-grid button {justify-content:center;padding-inline:0;background:var(--button)}
+#mobileMathItems button:has(.calculator-custom-size) {color:var(--strong);justify-content:center;background:var(--soft);margin-top:6px}
+#mobileMathItems button:active {color:var(--accent);background:var(--soft)}
+@media(hover:hover) {
+    button:hover:not(:disabled):not(.btn-run):not(.gr-chip),.debug summary:hover,#records button:hover {color:var(--strong);background:var(--soft)}
+    .btn-run:hover:not(:disabled) {box-shadow:0 6px 18px -4px #485aff80;filter:brightness(1.05)}
+    .btn-run:hover:not(:disabled) .arrow {transform:translateX(3px)}
+    .chip:hover,#quick button:hover {border-color:var(--art)}
+    .examples summary:hover,.examples summary:hover small {color:var(--strong)}
+}
+@media(prefers-reduced-motion:reduce) {
+    *, *::before,*::after {animation:none!important;transition:none!important;scroll-behavior:auto!important}
+}
+
+/* 视口较矮时保留完整工作区 */
+@media(min-width:901px) {
+    .layout[data-mode=idle]:not(:has(.examples[open],.debug[open])) .stage:not(.expanded) {
+        height:auto;min-height:570px;align-self:stretch;
+    }
+}
+@media(max-width:1100px),(max-height:820px) {
+    :root {--pad:20px;--gap:18px;--radius:17px}
+    .shell {width:min(94%,1320px)}
+    .layout {padding-block:24px}
+    .bar {min-height:68px}
+    .stage-head {margin-bottom:16px}
+    .formula-field {margin-block:16px 12px;min-height:94px}
+    #myMathInput {min-height:92px}
+    #quick {gap:6px}
+    .actions,.examples {margin-top:16px}
+    .examples summary {min-height:55px}
+    .stage {padding-bottom:14px}
+    .graph-bottom {margin-top:10px}
+}
+@media(max-width:1000px) {
+    .chips {grid-template-columns:1fr}
+    .actions {gap:10px}
+    .btn-run {gap:8px}
+    .field-placeholder {font-size:15px}
+    .graph-actions .divider {margin-inline:5px}
+}
+@media(max-width:900px) {
+    .shell {width:min(94%,720px)}
+    .layout {display:flex;flex-direction:column;align-items:stretch;padding-block:18px 32px}
+    .workbook {display:contents}
+    .entry {order:1}
+    .answer {order:2}
+    [data-mode=idle] .answer {display:none}
+    .stage {order:3}
+    .stage:not(.expanded) {position:relative;top:0;height:clamp(490px,85vw,630px)}
+    .derivation {order:4}
+    .debug {order:5}
+    .status[data-state=ready],.status-sep {display:none}
+    .status:not([data-state=ready]) {position:absolute;z-index:1;left:50%;transform:translateX(-50%);top:66px;padding:6px 12px;border-radius:12px;background:var(--panel);box-shadow:var(--shadow)}
+    .brand {gap:9px}
+    h1 {font-size:21px}
+    .mark {width:38px;height:38px}
+    .nav {gap:2px}
+    .nav .divider {margin:0 6px}
+    .chips {grid-template-columns:repeat(2,minmax(0,1fr))}
+    .plot-tools button {width:44px;height:44px}
+    .stage.expanded {inset:7px}
+}
+@media(max-width:560px) {
+    :root {--gap:14px;--pad:16px;--radius:16px}
+    .layout {padding-block:14px 32px}
+    .bar {min-height:60px}
+    .shell {width:calc(100% - 24px)}
+    .nav button span,.field-placeholder span {display:none}
+    .nav button,.nav .icon-btn {padding:0;width:40px;min-height:42px}
+    .nav {margin-right:-5px;gap:0}
+    .nav .divider {margin-inline:3px}
+    .brand {gap:8px}
+    h1 {font-size:18px}
+    .mark {width:33px;height:34px}
+    h2 {font-size:16px;gap:8px}
+    .tile {width:30px;height:30px;border-radius:9px}
+    .tile .ico {width:19px;height:19px}
+    .panel-head {gap:6px;min-height:36px}
+    .edit-tools {gap:1px}
+    .edit-tools button,.edit-tools :is(#undo,#redo) {min-width:37px;min-height:37px}
+    .edit-tools .divider {margin-inline:3px}
+    .formula-field {margin-block:13px 11px;min-height:86px;padding-right:3px;border-radius:12px}
+    #myMathInput {min-height:84px;font-size:1.45rem;padding:10px 0 10px 8px}
+    .field-placeholder {left:14px}
+    #myMathInput::part(menu-toggle) {display:none}
+    .mobile-menu-trigger {display:grid;place-items:center;width:42px;height:44px;color:var(--accent)}
+    .mobile-menu-trigger .ico {width:21px;height:21px}
+    #quick {grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+    #quick button {height:42px;font-size:15px;border-radius:9px}
+    .actions {margin-top:14px;gap:9px}
+    .btn-run {font-size:15px;min-height:46px;flex-basis:43%;border-radius:10px}
+    #method {height:44px;font-size:14px;padding:0 27px 0 35px}
+    .method .ico {left:10px;width:17px}
+    .method .chevron {left:auto;right:8px;width:15px}
+    .examples summary {font-size:14px;min-height:50px;gap:7px}
+    .chips {grid-template-columns:1fr}
+    #topics button {min-height:36px}
+    .meta {display:none}
+    .type-badge {font-size:11px;padding:4px 6px}
+    #copyBtn {margin-left:0;font-size:12px;gap:4px}
+    #resultOutput:not(:empty) {font-size:1.12rem;margin-top:14px;padding:16px}
+    .steps {margin-top:18px}
+    .step {padding:0 0 19px 34px}
+    .step-no {width:25px;height:25px;font-size:12px}
+    .step:not(:last-child)::before {left:12px;top:30px}
+    .step-title {font-size:14px;min-height:25px}
+    .step-math:not(:empty) {padding:12px 10px;font-size:.95rem}
+    .graph-actions {gap:1px;margin-right:-6px}
+    .graph-actions .icon-btn {width:36px;height:38px}
+    .graph-actions .divider {margin-inline:5px}
+    .modes button {min-width:35px;font-size:12px;min-height:26px}
+    .stage {padding-bottom:10px}
+    .stage:not(.expanded) {height:clamp(422px,116vw,520px)}
+    .stage[data-view="2d"]:not(.expanded) {height:536px}
+    .stage-head {margin-bottom:12px}
+    .legend {left:10px;top:10px;gap:7px;font-size:12px;padding:6px 9px;max-width:calc(100% - 20px)}
+    .plot-tools {bottom:10px}
+    .plot-tools button {height:38px;width:41px}
+    .graph-bottom {margin-top:7px}
+    .graph-note,#switchDemo {font-size:12px;gap:5px;min-height:36px}
+    #probe {gap:8px;margin-top:10px}
+    #probe input {font-size:16px}
+}
+@media(max-width:375px) {
+    :root {--pad:12px}
+    .shell {width:calc(100% - 16px)}
+    .nav button,.nav .icon-btn {width:36px}
+    .graph-actions .divider,.graph-note .ico,.method .sliders {display:none}
+    #method {padding-left:10px}
+    .modes {padding:2px;margin-right:3px}
+    .modes button {min-width:30px}
+    .stage-head h2 {gap:5px}
+    .edit-tools button,.edit-tools :is(#undo,#redo) {min-width:33px;padding-inline:5px}
+    .btn-run {gap:5px;letter-spacing:0}
+    .graph-note,#switchDemo {gap:4px}
+}
+@media(max-height:530px) {
+    .stage.expanded {padding:8px;inset:4px}
+    .expanded .stage-head {margin-bottom:6px}
+    .expanded .graph-bottom {display:none}
+    .expanded #probe {margin-top:6px}
+    .expanded .legend {top:6px;left:6px}
+    .expanded .plot-tools {bottom:6px}
+}

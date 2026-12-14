@@ -6,374 +6,19 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>数学推演台</title>
 
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,500;0,6..72,600;1,6..72,500&family=Hanken+Grotesk:wght@400;500;600&display=swap" rel="stylesheet">
+    <meta name="theme-color" content="#5660eb">
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 36'%3E%3Crect width='36' height='36' rx='9' fill='%235763ef'/%3E%3Cpath stroke='white' stroke-width='4' fill='none' stroke-linecap='round' d='M10 29C22 34 13 3 25 7'/%3E%3C/svg%3E">
+    <script>
+        try { document.documentElement.dataset.theme=localStorage.getItem('studio-theme')==='dark'?'dark':'light'; } catch {}
+    </script>
+    <link rel="stylesheet" href="./studio.css">
 
     <!-- KaTeX 数学排版引擎 -->
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css"
+        onerror="this.onerror=null; this.href='https://unpkg.com/katex@0.16.11/dist/katex.min.css'">
     <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js"></script>
 
-    <style>
-        :root {
-            --paper: #eef2ee;
-            --grid: #d8e0d9;
-            --sheet: #fbfcfa;
-            --rule: #c7d1c9;
-            --ink: #18233a;
-            --ink-soft: #56637b;
-            --accent: #2447d4;
-            --accent-deep: #1a35a8;
-            --marker: #ffe66b;
-            --well: #0f172a;
-            --warn: #b0432d;
-            --serif: "Newsreader", "Noto Serif SC", "Source Han Serif SC", "Songti SC", Georgia, serif;
-            --sans: "Hanken Grotesk", "Noto Sans SC", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
-        }
 
-        * { box-sizing: border-box; }
-
-        html { -webkit-text-size-adjust: 100%; }
-
-        body {
-            margin: 0;
-            color: var(--ink);
-            font-family: var(--sans);
-            font-size: 16px;
-            line-height: 1.6;
-            background-color: var(--paper);
-            /* 方格稿纸：细格 24px，粗格 120px */
-            background-image:
-                linear-gradient(var(--grid) 1px, transparent 1px),
-                linear-gradient(90deg, var(--grid) 1px, transparent 1px);
-            background-size: 24px 24px;
-            background-position: -1px -1px;
-        }
-
-        :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-
-        .page { max-width: 1240px; margin: 0 auto; padding: 36px 24px 72px; }
-
-        /* ---------- 页头 ---------- */
-        .masthead { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 28px; }
-        .masthead h1 { margin: 0; font-family: var(--serif); font-weight: 600; font-size: clamp(2rem, 4vw, 2.9rem); line-height: 1.1; letter-spacing: 0.01em; }
-        .masthead p { margin: 8px 0 0; color: var(--ink-soft); max-width: 36em; }
-        .status { display: inline-flex; align-items: center; gap: 8px; font-size: 0.875rem; color: var(--ink-soft); background: var(--sheet); border: 1px solid var(--rule); padding: 6px 12px; border-radius: 999px; }
-        .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #d19a1f; }
-        .status[data-state="ready"]::before { background: #2e9e5b; }
-        .status[data-state="error"]::before { background: var(--warn); }
-
-        /* ---------- 版面 ---------- */
-        .layout { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; align-items: start; }
-        @media (min-width: 1040px) {
-            .layout { grid-template-columns: minmax(440px, 560px) minmax(0, 1fr); gap: 36px; }
-            .stage { position: sticky; top: 20px; }
-        }
-        .workbook { display: flex; flex-direction: column; gap: 28px; min-width: 0; }
-
-        .sheet { background: var(--sheet); border: 1px solid var(--rule); border-radius: 4px; padding: 20px 22px; }
-        .sheet h2 { margin: 0 0 12px; font-family: var(--serif); font-weight: 600; font-size: 1.25rem; }
-
-        /* ---------- 输入稿纸：左侧蓝色页边线 ---------- */
-        .entry { border-left: 4px solid var(--accent); padding-top: 22px; box-shadow: 0 1px 0 rgba(24, 35, 58, .04); }
-
-        math-field#myMathInput {
-            display: block; width: 100%; min-height: 76px; padding: 12px 14px;
-            font-size: 1.7rem; background: #fff; color: var(--ink);
-            border: 1.5px solid var(--rule); border-radius: 4px; outline: none;
-            --primary: var(--accent); --caret-color: var(--accent);
-            transition: border-color .15s, box-shadow .15s;
-        }
-        math-field#myMathInput:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(36, 71, 212, .16); }
-
-        .actions { display: flex; align-items: center; gap: 14px; margin-top: 14px; flex-wrap: wrap; }
-        .btn-run {
-            font: 600 1rem var(--sans); color: #fff; background: var(--accent); border: 0; border-radius: 4px;
-            padding: 11px 26px; min-height: 44px; cursor: pointer; transition: background .15s, transform .1s;
-        }
-        .btn-run:hover { background: var(--accent-deep); }
-        .btn-run:active { transform: translateY(1px); }
-        .btn-run[disabled] { opacity: .6; cursor: progress; }
-        .hint { color: var(--ink-soft); font-size: 0.875rem; }
-        .hint kbd { font: 500 0.8rem var(--sans); background: #fff; border: 1px solid var(--rule); border-bottom-width: 2px; border-radius: 3px; padding: 1px 6px; }
-
-        .examples { margin-top: 18px; padding-top: 16px; border-top: 1px dashed var(--rule); }
-        .examples > span { display: block; font-size: 0.875rem; color: var(--ink-soft); margin-bottom: 8px; }
-        .chips { display: flex; flex-wrap: wrap; gap: 8px; }
-        .chip {
-            font: 500 0.9rem var(--sans); color: var(--ink); background: #fff; border: 1px solid var(--rule);
-            border-radius: 4px; padding: 6px 12px; min-height: 36px; cursor: pointer; transition: border-color .15s, background .15s;
-        }
-        .chip:hover { border-color: var(--accent); background: #f3f6ff; }
-        .chip .katex { font-size: 1em; }
-
-        /* ---------- 结果：荧光笔 ---------- */
-        .answer-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-        .meta { font-size: 0.8125rem; color: var(--ink-soft); }
-        .btn-quiet { font: 500 0.875rem var(--sans); color: var(--accent); background: none; border: 0; padding: 6px 4px; cursor: pointer; min-height: 32px; }
-        .btn-quiet:hover { text-decoration: underline; }
-        .btn-quiet[hidden] { display: none; }
-        #resultOutput { min-height: 64px; display: flex; align-items: center; overflow-x: auto; padding: 8px 2px; font-size: 1.55rem; }
-        #resultOutput .hl { display: inline-block; max-width: 100%; padding: 4px 10px; background: linear-gradient(transparent 52%, var(--marker) 52%, var(--marker) 92%, transparent 92%); }
-        /* 矩阵 / 多行结论：块状荧光标记 */
-        #resultOutput .hl.block { display: block; width: 100%; padding: 14px 18px; text-align: center; font-size: 1.7rem; background: rgba(255, 230, 107, .3); border-left: 5px solid var(--marker); border-radius: 0 4px 4px 0; }
-        #resultOutput .hl.block .katex-display { margin: 0; }
-        .step-math .katex-display { margin: 0.35em 0; }
-        .step-math .mtable .arraycolsep { width: 1em; }
-        .empty { color: var(--ink-soft); font-size: 0.95rem; }
-        .problem { color: var(--warn); font-size: 0.95rem; }
-
-        /* ---------- 推导步骤：带编号的竖线 ---------- */
-        .derivation h2 { margin-left: 2px; }
-        .steps { list-style: none; margin: 0; padding: 0; position: relative; }
-        .step { position: relative; padding: 0 0 20px 52px; }
-        .step::before { content: ""; position: absolute; left: 17px; top: 36px; bottom: 0; width: 2px; background: var(--rule); }
-        .step:last-child::before { display: none; }
-        .step-no {
-            position: absolute; left: 0; top: 0; width: 36px; height: 36px; border-radius: 50%;
-            display: grid; place-items: center; font: 600 0.95rem var(--sans); color: var(--accent);
-            background: var(--sheet); border: 2px solid var(--accent);
-        }
-        .step-title { font-family: var(--serif); font-size: 1.08rem; font-weight: 500; line-height: 1.4; padding-top: 5px; margin-bottom: 8px; }
-        .step-title .katex { font-size: 1em; }
-        .step-math { background: var(--sheet); border: 1px solid var(--rule); border-radius: 4px; padding: 10px 14px; overflow-x: auto; font-size: 1.15rem; }
-        .step-tag { display: inline-block; font: 600 0.72rem var(--sans); letter-spacing: .04em; padding: 1px 8px; margin-right: 8px; border-radius: 3px; vertical-align: 2px; color: var(--ink-soft); background: #e6ece7; }
-        .step[data-kind="given"] .step-tag { color: #fff; background: var(--ink); }
-        .step[data-kind="method"] .step-tag { color: var(--accent-deep); background: #e3e9fb; }
-        .step[data-kind="check"] .step-tag { color: #1f7a45; background: #dff1e6; }
-        .step[data-kind="warn"] .step-tag { color: #fff; background: var(--warn); }
-        .step[data-kind="conclusion"] .step-tag { color: var(--ink); background: var(--marker); }
-        .step[data-kind="warn"] .step-no { border-color: var(--warn); color: var(--warn); }
-        .step[data-kind="check"] .step-no { border-color: #2e9e5b; color: #2e9e5b; }
-        .step[data-kind="conclusion"] .step-no { background: var(--accent); color: #fff; }
-        .step[data-kind="conclusion"] .step-math { border-color: var(--accent); box-shadow: inset 4px 0 0 var(--marker); }
-        .step[data-kind="warn"] .step-math { border-color: var(--warn); }
-        .type-badge { font: 500 0.8rem var(--sans); color: var(--accent-deep); background: #e3e9fb; padding: 2px 10px; border-radius: 999px; margin-left: 10px; vertical-align: 3px; }
-        .type-badge[hidden] { display: none; }
-        .step.reveal { animation: settle .38s ease both; animation-delay: calc(var(--i) * 55ms); }
-        @keyframes settle { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
-
-        /* ---------- 图像观测屏 ---------- */
-        .stage .sheet { padding: 16px; }
-        .stage-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 10px; }
-        .stage-head h2 { margin: 0; }
-        .stage-head .hint { text-align: right; }
-        #graph-legend .katex { font-size: 1.05em; color: #f8fafc; }
-        #graph-tooltip .katex { font-size: 1.15em; color: #38bdf8; }
-        #graph-tooltip .katex-html, #graph-legend .katex-html { white-space: nowrap; }
-        #graphContainer { --gr-h: min(62vh, 540px); }
-
-        /* ---------- 调试 ---------- */
-        details.debug { margin-top: 4px; border: 1px dashed var(--rule); border-radius: 4px; background: rgba(251, 252, 250, .7); }
-        details.debug summary { cursor: pointer; padding: 10px 14px; font-size: 0.875rem; color: var(--ink-soft); list-style: none; display: flex; justify-content: space-between; }
-        details.debug summary::-webkit-details-marker { display: none; }
-        details.debug summary::after { content: "展开"; }
-        details.debug[open] summary::after { content: "收起"; }
-        details.debug pre { margin: 0; padding: 12px 14px; max-height: 260px; overflow: auto; font: 0.8rem/1.5 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--ink); border-top: 1px dashed var(--rule); white-space: pre-wrap; word-break: break-word; }
-
-        .raw-math { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.9em; }
-
-        .formula-field { display: contents; }
-        .mobile-menu-trigger { display: none; }
-        @media (max-width: 560px) {
-            .formula-field { display: flex; align-items: center; background: #fff; border: 1.5px solid var(--rule); border-radius: 4px; }
-            .formula-field:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(36, 71, 212, .16); }
-            .formula-field math-field#myMathInput { flex: 1; border: 0; box-shadow: none; }
-            math-field#myMathInput::part(menu-toggle) { display: none; }
-            .mobile-menu-trigger {
-                display: grid; place-items: center; flex: 0 0 44px; height: 44px; margin-inline-end: 4px;
-                border: 0; border-radius: 8px; background: transparent; color: var(--ink-soft);
-                font-size: 1.25rem; line-height: 1;
-            }
-            .mobile-menu-trigger:active { background: #e3e9fb; color: var(--accent-deep); }
-            #mobileMathMenu {
-                position: fixed; inset: auto; margin: 0; padding: 0; width: min(calc(100% - 20px), 320px);
-                max-width: none;
-                border: 1px solid var(--rule); border-radius: 8px; background: var(--sheet); color: var(--ink);
-                box-shadow: 0 8px 28px rgba(24, 35, 58, .18);
-            }
-            #mobileMathMenu::backdrop { background: transparent; }
-            #mobileMathMenu[open] { display: flex; flex-direction: column; overflow: hidden; }
-            .mobile-menu-header { display: flex; flex: none; gap: 6px; align-items: center; padding: 0 8px; border-bottom: 1px solid var(--rule); }
-            .mobile-menu-header strong { flex: 1; padding-inline-start: 4px; font-size: .875rem; }
-            .mobile-menu-header button { min-width: 44px; }
-            #mobileMathItems { min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 4px; }
-            #mobileMathItems button {
-                display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px;
-                padding: 6px 10px; text-align: start; border: 0; border-radius: 4px; color: inherit; background: transparent;
-            }
-            #mobileMathItems button:active { color: var(--accent-deep); background: #e3e9fb; }
-            #mobileMathItems button[aria-haspopup]::after { content: ''; margin-inline-start: auto; width: 7px; height: 7px; border: solid var(--ink-soft); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
-            #mobileMathItems .mobile-formula-row {
-                display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 56%); gap: 8px;
-                min-height: 54px; padding: 4px 8px; font-weight: 500;
-            }
-            .mobile-formula-preview {
-                display: grid; place-items: center; min-height: 39px; padding: 4px 6px; overflow: hidden;
-                border: 1px solid var(--rule); border-radius: 5px; background: var(--paper);
-                color: var(--accent-deep); font-size: .92rem;
-            }
-            .mobile-formula-preview .katex { max-width: 100%; }
-            .mobile-formula-preview[data-wide] { font-size: .68rem; }
-            #mobileMathItems .mobile-formula-row + .mobile-formula-row { margin-top: 2px; }
-            #mobileMathItems h3 { margin: 6px 8px 2px; font-size: .75rem; color: var(--ink-soft); }
-            #mobileMathItems .mobile-size-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 3px; padding: 4px; }
-            #mobileMathItems .mobile-size-grid button { justify-content: center; padding-inline: 0; background: var(--paper); font-size: .85rem; }
-            .page { padding: 18px 10px max(40px, env(safe-area-inset-bottom)); }
-            .masthead { gap: 10px; margin-bottom: 16px; }
-            .masthead h1 { font-size: 1.75rem; }
-            .masthead p { font-size: .9rem; }
-            .layout, .workbook { gap: 14px; }
-            .sheet { min-width: 0; padding: 14px 12px; }
-            math-field#myMathInput { min-width: 0; min-height: 68px; padding: 8px; font-size: 1.35rem; }
-            #calcBtn { width: 100%; min-height: 48px; }
-            .entry .actions .hint { display: none; }
-            .examples > summary, .chips button, .btn-quiet, #matrixSizeDialog button { min-height: 44px; }
-            .examples > summary { align-content: center; }
-            .chips .chip { max-width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-            .answer-head { flex-wrap: wrap; }
-            #resultOutput { display: block; font-size: 1.3rem; }
-            .step { padding-left: 0; }
-            .step::before { display: none; }
-            .step-no { width: 28px; height: 28px; }
-            .step-title { min-height: 28px; padding-left: 36px; overflow-wrap: anywhere; }
-            .step-math { padding: 8px; font-size: 1rem; }
-            .step-math .mtable .arraycolsep { width: .65em; }
-            #resultOutput, .step-math { overscroll-behavior-x: contain; }
-            /* 短公式仍居中，长公式从左端开始，第一列不会被裁掉。 */
-            #resultOutput .hl.block .katex-display > .katex, .step-math .katex-display > .katex {
-                display: block; width: max-content; margin-inline: auto;
-            }
-            #answerTitle { scroll-margin-top: 12px; }
-            #graphContainer { --gr-h: 320px; }
-            #graphContainer .gr-btn { width: 44px; height: 44px; }
-            #graphContainer .gr-legend { right: 62px; max-height: 100px; overflow: auto; }
-        }
-        @media (prefers-reduced-motion: reduce) {
-            .step.reveal { animation: none; }
-            * { transition: none !important; }
-        }
-        #matrixSizeDialog { border: 1px solid var(--rule); border-radius: 12px; padding: 24px; max-width: calc(100vw - 32px); }
-        #matrixSizeDialog::backdrop { background: #0006; }
-        #matrixSizeDialog h2 { margin-top: 0; }
-        .matrix-size-fields { display: flex; flex-wrap: wrap; gap: 12px; }
-        .matrix-size-fields label { display: grid; gap: 4px; }
-        .matrix-size-fields input { width: 7em; font: inherit; padding: 6px; }
-        /* 工作区 */
-        :root {
-            --paper: #f3f6f6; --sheet: #fff; --ink: #142c36; --ink-soft: #576d76;
-            --rule: #dbe5e6; --accent: #087969; --accent-deep: #055d51; --marker: #c6f0e4;
-            --serif: var(--sans);
-        }
-        body { background: var(--paper); }
-        .page { max-width: 1380px; padding: 0 4vw 60px; }
-        .masthead, .panel-head, .brand, .graph-actions, .method, #quick, #topics, #probe {
-            display: flex; align-items: center; gap: 10px;
-        }
-        .masthead { padding: 23px 0; margin: 0; }
-        .brand span { display: grid; place-items: center; background: var(--accent); color: white;
-            border-radius: 12px; width: 40px; height: 40px; font: italic 30px Georgia; }
-        .masthead h1 { font-size: 1.35rem; letter-spacing: .025em; }
-        .status { background: transparent; border: 0; padding: 0; }
-        .layout, .workbook { gap: 18px; }
-        .sheet { min-width: 0; border-radius: 18px; padding: 22px; border: 1px solid var(--rule); box-shadow: 0 3px 8px #102d3705; }
-        .panel-head { justify-content: space-between; margin-bottom: 10px; }
-        .sheet h2 { font-size: 1.06rem; margin: 0; }
-        .derivation h2 { margin-bottom: 16px; }
-        .formula-field { border-radius: 11px; }
-        math-field#myMathInput { background: #f8fbfb; border-radius: 11px; font-size: 1.65rem; min-height: 86px; }
-        #quick, #topics { gap: 6px; flex-wrap: wrap; margin-top: 10px; }
-        #quick button, #topics button, .graph-actions button {
-            cursor: pointer; color: var(--ink-soft); border: 1px solid var(--rule); background: white;
-            border-radius: 8px; padding: 6px 10px; min-height: 34px; font: 500 .85rem var(--sans);
-        }
-        #quick button { flex: 1; font: 17px Georgia, serif; padding: 5px; }
-        #quick button:hover, #topics button[aria-pressed=true], .graph-actions button[aria-pressed=true] {
-            color: var(--accent-deep); background: #e4f6f1; border-color: #aedcd0;
-        }
-        .actions { gap: 10px; }
-        .method { flex: 1; font-size: .88rem; color: var(--ink-soft); }
-        select, #probeX, .matrix-size-fields input { color: var(--ink); border: 1px solid var(--rule); background: white;
-            border-radius: 9px; padding: 9px; font: inherit; min-width: 0; }
-        #method { flex: 1; min-height: 44px; opacity: 1; }
-        .btn-run { border-radius: 10px; min-height: 44px; padding: 10px 26px; }
-        .examples { border-top: 1px solid var(--rule); margin-top: 16px; padding-top: 12px; }
-        .examples summary { cursor: pointer; font-size: .93rem; color: var(--accent-deep); font-weight: 600; }
-        .chips { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,195px),1fr)); margin-top: 12px; }
-        .chip { min-width: 0; overflow-x: auto; border-radius: 9px; padding: 12px; text-align: left; }
-        .chip .katex { display: block; margin-top: 8px; font-size: 1.1rem; }
-        .chip:hover, .step-math { background: #f6faf9; }
-        .answer-head, .stage-head { flex-wrap: wrap; align-items: center; gap: 8px; }
-        #resultOutput .hl, #resultOutput .hl.block { background: none; border: 0; color: var(--accent-deep); padding: 4px 0; }
-        #resultOutput .hl.block { font-size: 1.25rem; width: max-content; max-width: none; }
-        .step-title { font-size: .98rem; line-height: 1.65; overflow-wrap: anywhere; }
-        .step-math { border-radius: 10px; font-size: 1rem; }
-        .step-math .katex-display > .katex { text-align: left; }
-        .step-no { border-radius: 50%; }
-        .step:last-child { padding-bottom: 0; }
-        .stage { min-width: 0; }
-        .workbook > * { min-width: 0; }
-        .graph-actions { gap: 6px; }
-        #graphContainer { --gr-h: clamp(340px, 53vh, 640px); }
-        #graphContainer .gr-wrap { border-radius: 12px; height: calc(var(--gr-h) + 46px); }
-        #graphContainer .gr-canvas { height: calc(100% - 46px); }
-        #graphContainer .gr-tools { flex-direction: row; inset: auto 0 0; justify-content: center; gap: 10px; border-radius: 0; }
-        #graphContainer .gr-btn { width: 44px; height: 44px; border: none; }
-        #graphContainer .gr-legend { right: 12px; }
-        #graphContainer .gr-readout { bottom: 54px; }
-        #graphContainer .gr-legend { max-height: 28%; overflow: auto; }
-        #graphContainer .gr-chip { max-width: 100%; overflow: auto; }
-        #probe[hidden] { display: none; }
-        #probe { margin-top: 14px; flex-wrap: wrap; font-size: .9rem; }
-        #probeX { width: 98px; margin-left: 5px; font-size: 16px; }
-        #probeY { color: var(--accent-deep); overflow-wrap: anywhere; }
-        .graph-note { color: var(--ink-soft); font-size: .8rem; margin: 12px 0 0; }
-        .graph-open { overflow: hidden; }
-        .stage.expanded { position: fixed; inset: 0; z-index: 100; background: var(--sheet); overflow: auto; }
-        .expanded .sheet { border: 0; border-radius: 0; }
-        .expanded #graphContainer { --gr-h: calc(100dvh - 226px); }
-        @media(min-width: 960px) {
-            .layout:has(.stage[hidden]) .workbook { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); grid-column: 1 / -1; align-items: start; }
-            .layout:has(.stage[hidden]) .derivation { grid-column: 2; grid-row: 1 / span 4; }
-            .layout:has(.stage[hidden]) .workbook > :not(.derivation) { grid-column: 1; }
-            .layout { grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); }
-            .stage:not(.expanded) { position: sticky; top: 14px; }
-        }
-        @media(max-width: 959px) {
-            .page { max-width: 760px; }
-            .workbook { display: contents; }
-            .stage { grid-row: 3; }
-            .stage.expanded { grid-row: auto; }
-            .derivation { grid-row: 4; }
-            .layout:has(.stage[hidden]) .derivation { grid-row: 3; }
-            .layout { gap: 12px; }
-            .sheet { padding: 16px; border-radius: 14px; }
-            .masthead { padding: 15px 0; }
-            .brand span { width: 32px; height: 32px; font-size: 24px; }
-            .brand h1 { font-size: 1.15rem; }
-            #quick button, .graph-actions button, #topics button { min-height: 40px; }
-            #quick button { flex: 1 0 21%; }
-            .stage:not(.expanded) #graphContainer { --gr-h: min(85vw, 420px); }
-        }
-        @media(max-width: 560px) {
-            .page { padding-inline: 10px; }
-            .sheet { padding: 13px; }
-            .status { font-size: .76rem; }
-            .entry #calcBtn { width: auto; padding: 10px 16px; }
-            .method { gap: 6px; }
-            .panel-head { margin-bottom: 4px; }
-            math-field#myMathInput { font-size: 1.35rem; min-height: 70px; }
-            #resultOutput { font-size: 1.18rem; }
-            .examples { padding-top: 0; margin-top: 12px; }
-            .examples summary { line-height: 44px; }
-            .stage-head h2 { font-size: 1rem; }
-            .graph-actions button { padding-inline: 8px; }
-        }
-        .step-math .katex-display, #resultOutput .katex-display { width: max-content; min-width: 100%; }
-        .step-title .katex, .gr-tip-math { max-width: 100%; overflow-x: auto; }
-        .step-title .katex { display: inline-block; vertical-align: middle; padding-block: .2em; }
-        @media(max-width:600px) { .step-math .katex { font-size: 1.05em; } }
-    </style>
 </head>
 
 <body>
@@ -398,76 +43,208 @@
             </div>
         </form>
     </dialog>
-    <div class="page">
-        <header class="masthead">
-            <div class="brand"><span aria-hidden="true">∫</span><h1>数学推演台</h1></div>
-            <span class="status" id="engineStatus" data-state="loading" role="status">引擎加载中</span>
-        </header>
-
-        <div class="layout">
-            <main class="workbook">
-                <section class="sheet entry" aria-labelledby="entryTitle">
-                    <div class="panel-head"><h2 id="entryTitle">公式</h2><button type="button" class="btn-quiet" id="clearFormula">清空</button></div>
-                    <div class="formula-field"><math-field id="myMathInput" aria-label="公式输入框"></math-field>
-                    <button class="mobile-menu-trigger" type="button" id="mobileMathOpen" aria-label="公式菜单" aria-haspopup="dialog" aria-controls="mobileMathMenu" aria-expanded="false"><span aria-hidden="true">☰</span></button></div>
-
-                    <div id="quick" aria-label="常用公式"></div>
-                    <div class="actions">
-                        <label class="method">解法<select id="method"></select></label>
-                        <button class="btn-run" id="calcBtn" type="button">开始计算</button>
-
-                    </div>
-
-                    <details class="examples">
-                        <summary>例题库</summary><div id="topics"></div>
-                        <div class="chips" id="chips"></div>
-                    </details>
-                </section>
-
-                <section class="sheet" aria-labelledby="answerTitle" aria-live="polite">
-                    <div class="answer-head">
-                        <h2 id="answerTitle">结果<span class="type-badge" id="typeBadge" hidden></span></h2>
-                        <span>
-                            <span class="meta" id="timing"></span>
-                            <button class="btn-quiet" id="copyBtn" type="button" hidden>复制 LaTeX</button>
-                        </span>
-                    </div>
-                    <div id="resultOutput"><span class="empty">输入公式并点击“开始计算”，结果会显示在这里。</span></div>
-                </section>
-
-                <section class="sheet derivation" aria-labelledby="stepsTitle">
-                    <h2 id="stepsTitle">推导步骤</h2>
-                    <ol class="steps" id="stepsContainer">
-                        <li class="empty" style="padding-left:2px">计算完成后，每一步推导会按顺序列在这里。</li>
-                    </ol>
-                </section>
-
-                <details class="debug">
-                    <summary><span>查看公式结构 · MathJSON</span></summary>
-                    <pre id="ASTOutput">加载中…</pre>
-                </details>
-            </main>
-
-            <aside class="stage" aria-labelledby="graphTitle">
-                <div class="sheet">
-                    <div class="stage-head">
-                        <h2 id="graphTitle">函数图像</h2>
-                        <div class="graph-actions"><button id="grid" type="button" aria-pressed="true">网格</button><button id="expand" type="button" aria-pressed="false">放大图像</button></div>
-                    </div>
-                    <div id="graphContainer"></div>
-                    <div id="probe" hidden><label>横坐标 <input id="probeX" type="number" step="any" placeholder="输入 x"></label><output id="probeY"></output></div>
-                    <p class="graph-note">拖动平移 · 双指或滚轮缩放 · 点击图例切换曲线</p>
-                </div>
-            </aside>
+    <svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" aria-hidden="true" style="position:absolute"><defs>
+        <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 11a9 9 0 1 1 2.5 7.3M3 4.5V11h6.2M12 7v5l3.3 2"/></symbol>
+        <symbol id="i-book" viewBox="0 0 24 24"><path d="M12 6c-3-2-6-2.2-10-1v14c4-1.2 7-1 10 1 3-2 6-2.2 10-1V5c-4-1.2-7-1-10 1Zm0 0v14"/></symbol>
+        <symbol id="i-moon" viewBox="0 0 24 24"><path d="M20.7 14a9.2 9.2 0 0 1-10.6-11A9.25 9.25 0 1 0 20.7 14Z"/></symbol>
+        <symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m10 8h-2M12 22v-2M2 12h2m1-7 1.5 1.5m12 12L20 20m-15-1 1.5-1.5m11-11L19 5"/></symbol>
+        <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M9 6V3h6v3M5.5 6l1 13q.1 2 2 2h7q1.9 0 2-2l1-13m-8.5 4v7m4-7v7"/></symbol>
+        <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 4 3 10l6 6M3 10h11a7 7 0 0 1 7 7v2"/></symbol>
+        <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 4 6 6-6 6m6-6H10a7 7 0 0 0-7 7v2"/></symbol>
+        <symbol id="i-guide" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.3 9a2.7 2.7 0 1 1 4.1 2.4q-1.4.8-1.4 2.3m0 3v.15"/></symbol>
+        <symbol id="i-close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+        <symbol id="i-graph" viewBox="0 0 24 24"><path d="M3 3.5v17h18M6.5 15.7C10 15.7 9.8 7 13 7s2 6 5 6c1.5 0 2.5-2.5 3.5-5.4"/></symbol>
+        <symbol id="i-result" viewBox="0 0 24 24"><path d="M5 9h14M5 15h14" stroke-width="2.5"/></symbol>
+        <symbol id="i-steps" viewBox="0 0 24 24"><path d="M9 6h12M9 12h12M9 18h12M3 6h1M3 12h1M3 18h1"/></symbol>
+        <symbol id="i-copy" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M15 5V3H4v12h1"/></symbol>
+        <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+        <symbol id="i-left" viewBox="0 0 24 24"><path d="m15 5-7 7 7 7"/></symbol>
+        <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M4 12h16m-7-7 7 7-7 7"/></symbol>
+        <symbol id="i-menu" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1.8"/><rect x="14" y="3" width="7" height="7" rx="1.8"/><rect x="3" y="14" width="7" height="7" rx="1.8"/><path d="M17.5 14v7M14 17.5h7"/></symbol>
+        <symbol id="i-sliders" viewBox="0 0 24 24"><path d="M4 8h3m5 0h8M4 16h8m5 0h3"/><circle cx="9.5" cy="8" r="2.5"/><circle cx="14.5" cy="16" r="2.5"/></symbol>
+        <symbol id="i-grid" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2.5"/><path d="M3 9h18M3 15h18M9 3v18m6-18v18"/></symbol>
+        <symbol id="i-expand" viewBox="0 0 24 24"><path d="M3 9V4a1 1 0 0 1 1-1h5m6 0h5a1 1 0 0 1 1 1v5m0 6v5a1 1 0 0 1-1 1h-5m-6 0H4a1 1 0 0 1-1-1v-5"/></symbol>
+        <symbol id="i-contract" viewBox="0 0 24 24"><path d="M3 9h6V3m6 0v6h6m0 6h-6v6m-6 0v-6H3"/></symbol>
+        <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M4 11a8 8 0 0 1 14-4l2 3m0-6v6h-6m6 3a8 8 0 0 1-14 4l-2-3m0 6v-6h6"/></symbol>
+        <symbol id="i-mouse" viewBox="0 0 24 24"><rect x="5" y="2" width="14" height="20" rx="7"/><path d="M12 6v4"/></symbol>
+        <symbol id="i-plus" viewBox="0 0 24 24"><path d="M4.5 12h15M12 4.5v15"/></symbol>
+        <symbol id="i-minus" viewBox="0 0 24 24"><path d="M4.5 12h15"/></symbol>
+        <symbol id="i-reset" viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 1 6M3 4v6h6"/></symbol>
+        <symbol id="i-play" viewBox="0 0 24 24"><path d="M7 4.5v15l12-7.5z"/></symbol>
+        <symbol id="i-pause" viewBox="0 0 24 24"><path stroke-width="3.2" d="M8 5.5v13m8-13v13"/></symbol>
+        <symbol id="i-code" viewBox="0 0 24 24"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></symbol>
+        <symbol id="i-matrix" viewBox="0 0 24 24"><path d="M6 3H3v18h3M18 3h3v18h-3M9 8h.2m6 0h.2M9 16h.2m6 0h.2" stroke-width="2.2"/></symbol>
+        <symbol id="i-det" viewBox="0 0 24 24"><path d="M4 3v18M20 3v18M9 8h.2m6 0h.2M9 16h.2m6 0h.2" stroke-width="2.2"/></symbol>
+        <symbol id="i-fx" viewBox="0 0 24 24"><path d="M15 4c-2.5-1.8-5.1-.9-5.9 3L7 17c-.7 3.4-2 4.3-4.5 3M5 10h8M14 12l6 7m.8-7-7.8 7" stroke-width="2.1"/></symbol>
+    </defs></svg>
+    <header class="masthead">
+        <div class="shell bar">
+            <div class="brand">
+                <svg class="mark" viewBox="0 0 48 44" fill="none" aria-hidden="true">
+                    <defs>
+                        <linearGradient id="front" x2=".7" y2="1"><stop stop-color="#41baff"/><stop offset=".45" stop-color="#5068ff"/><stop offset="1" stop-color="#6240ed"/></linearGradient>
+                        <linearGradient id="back" x2="1" y2=".3"><stop stop-color="#3220a7"/><stop offset=".53" stop-color="#5265f4"/><stop offset="1" stop-color="#82cdfd"/></linearGradient>
+                    </defs>
+                    <path d="M9 35c7 1 10-21 16-21 5 0 7 19 13 19l7-5c-7 1-9-23-16-23S17 27 12 26Z" fill="url(#back)"/>
+                    <path d="M2 32C10 32 12 5 22 5h8C21 5 19 38 9 38H2Z" fill="url(#front)"/>
+                    <path d="M15 33c7 0 12-23 18-23h8c-7 0-11 28-19 28h-9Z" fill="url(#front)"/>
+                    <path d="M32 11c5-3 10-2 12 2l3 6-5 4-4-7c-2-4-3-5-6-5Z" fill="url(#back)"/>
+                </svg>
+                <h1>数学推演台</h1>
+            </div>
+            <div class="nav">
+                <span class="status" id="engineStatus" data-state="loading" role="status">引擎加载中</span>
+                <span class="divider status-sep"></span>
+                <button data-dialog="historyDialog" title="历史记录" aria-label="历史记录"><svg class="ico history" aria-hidden="true"><use href="#i-history"/></svg> <span>历史记录</span></button>
+                <button data-dialog="guideDialog" title="使用指南" aria-label="使用指南"><svg class="ico guide" aria-hidden="true"><use href="#i-guide"/></svg> <span>使用指南</span></button>
+                <span class="divider"></span>
+                <button class="icon-btn" id="theme" title="切换到深色模式" aria-label="切换到深色模式"><svg class="ico moon" aria-hidden="true"><use href="#i-moon"/></svg> <svg class="ico sun" aria-hidden="true"><use href="#i-sun"/></svg></button>
+            </div>
         </div>
-    </div>
+    </header>
+
+    <main class="layout shell" data-mode="idle">
+        <div class="workbook">
+            <section class="sheet entry" aria-labelledby="entryTitle">
+                <div class="panel-head">
+                    <h2 id="entryTitle"><span class="tile"><svg class="ico fx" aria-hidden="true"><use href="#i-fx"/></svg></span>公式输入</h2>
+                    <div class="edit-tools">
+                        <button id="undo" title="撤销" aria-label="撤销"><svg class="ico undo" aria-hidden="true"><use href="#i-undo"/></svg></button>
+                        <button id="redo" title="重做" aria-label="重做"><svg class="ico redo" aria-hidden="true"><use href="#i-redo"/></svg></button>
+                        <span class="divider"></span>
+                        <button id="clearFormula"><svg class="ico trash" aria-hidden="true"><use href="#i-trash"/></svg> 清空</button>
+                    </div>
+                </div>
+                <div class="formula-field" data-empty="true">
+                    <math-field id="myMathInput" aria-label="公式输入框"></math-field>
+                    <div class="field-placeholder" aria-hidden="true">输入数学公式<span>，支持 LaTeX</span></div>
+                    <button class="mobile-menu-trigger icon-btn" type="button" id="mobileMathOpen" aria-label="公式菜单" aria-haspopup="dialog" aria-controls="mobileMathMenu" aria-expanded="false"><svg class="ico menu" aria-hidden="true"><use href="#i-menu"/></svg></button>
+                </div>
+                <div id="quick" aria-label="常用公式"></div>
+                <div class="actions">
+                    <label class="method" title="选择解法"><svg class="ico sliders" aria-hidden="true"><use href="#i-sliders"/></svg> <select id="method" aria-label="解法"><option>自动选择解法</option></select><svg class="ico chevron" aria-hidden="true"><use href="#i-chevron"/></svg></label>
+                    <button class="btn-run" id="calcBtn" type="button"><span>开始计算</span><svg class="ico arrow" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+                </div>
+                <details class="examples">
+                    <summary><svg class="ico book" aria-hidden="true"><use href="#i-book"/></svg> 例题库 <span id="exampleCount"></span><small></small><svg class="ico chevron" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+                    <div id="topics"></div><div class="chips" id="chips"></div>
+                </details>
+            </section>
+
+            <section class="sheet answer" aria-labelledby="answerTitle" aria-live="polite">
+                <div class="panel-head answer-head">
+                    <h2 id="answerTitle"><span class="tile"><svg class="ico result" aria-hidden="true"><use href="#i-result"/></svg></span>计算结果<span class="type-badge" id="typeBadge" hidden></span></h2>
+                    <div class="edit-tools"><span class="meta" id="timing"></span><button id="copyBtn" type="button" hidden><svg class="ico copy" aria-hidden="true"><use href="#i-copy"/></svg> <span>复制 LaTeX</span></button></div>
+                </div>
+                <div id="resultOutput"></div>
+                <div class="waiting">
+                    <svg viewBox="0 0 200 112" aria-hidden="true">
+                        <defs>
+                            <linearGradient id="paper" x2="0.8" y2="1">
+                                <stop stop-color="var(--panel)"/><stop offset="1" stop-color="var(--pastel)"/>
+                            </linearGradient>
+                            <linearGradient id="ink" x2="1" y2="1">
+                                <stop stop-color="#a9c5ff"/><stop offset="1" stop-color="#7670f8"/>
+                            </linearGradient>
+                        </defs>
+                        <ellipse cx="99" cy="94" rx="58" ry="5" fill="var(--soft)"/>
+                        <g stroke="var(--art)" stroke-width="1.35">
+                            <rect x="63" y="16" width="59" height="72" rx="8" transform="rotate(-13 92 52)" fill="var(--pastel)"/>
+                            <path d="m70 31 26-6m-24 13 33-7m-31 15 25-6" fill="none" stroke-linecap="round" stroke-width="2.4"/>
+                            <g transform="rotate(10 111 55)">
+                                <rect x="81" y="16" width="60" height="76" rx="8" fill="url(#paper)"/>
+                                <path d="M91 73h38M91 80h25" stroke-width="3" stroke-linecap="round"/>
+                                <path d="M93 56h8m-8 5h8m16-30h10m-5-5v10" stroke-width="2" stroke-linecap="round" stroke="url(#ink)"/>
+                                <path d="M117 31c-13-6-1 34-13 31" fill="none" stroke="url(#ink)" stroke-linecap="round" stroke-width="4"/>
+                            </g>
+                        </g>
+                        <g fill="#94a2ff">
+                            <path d="M45 38q1 7 8 8-7 1-8 8-1-7-8-8 7-1 8-8M155 60q1 8 8 9-7 1-8 8-1-7-8-8 7-1 8-9"/>
+                            <circle cx="66" cy="9" r="2"/><circle cx="158" cy="41" r="2.2"/><circle cx="33" cy="69" r="1.7"/>
+                        </g>
+                        <path d="m46 79 6-6m-6 0 6 6m106-58h8m-4-4v8" stroke="#acb8f8" stroke-width="2.2" stroke-linecap="round"/>
+                    </svg>
+                    <strong>等待计算</strong>
+                    <p>计算结果和推导步骤将在这里显示</p>
+                </div>
+            </section>
+            <section class="sheet derivation" aria-labelledby="stepsTitle" hidden>
+                <div class="panel-head">
+                    <h2 id="stepsTitle"><span class="tile"><svg class="ico" aria-hidden="true"><use href="#i-steps"/></svg></span>推导步骤</h2>
+                    <button id="toggleSteps" aria-expanded="true" aria-controls="stepsContainer"><span>收起</span><svg class="ico chevron" aria-hidden="true"><use href="#i-chevron"/></svg></button>
+                </div>
+                <ol class="steps" id="stepsContainer"></ol>
+            </section>
+            <details class="debug" hidden>
+                <summary><svg class="ico code" aria-hidden="true"><use href="#i-code"/></svg> 查看公式结构 · MathJSON <svg class="ico chevron" aria-hidden="true"><use href="#i-chevron"/></svg></summary>
+                <pre id="ASTOutput"></pre>
+            </details>
+        </div>
+        <aside class="stage sheet" aria-labelledby="graphTitle" data-view="3d" data-demo="true">
+            <div class="panel-head stage-head">
+                <h2 id="graphTitle"><span class="tile"><svg class="ico graph" aria-hidden="true"><use href="#i-graph"/></svg></span>函数图像</h2>
+                <div class="graph-actions">
+                    <div class="modes" aria-label="示例图像维度">
+                        <button data-view="2d" aria-pressed="false">2D</button>
+                        <button data-view="3d" aria-pressed="true">3D</button>
+                    </div>
+                    <span class="divider"></span>
+                    <button id="grid" class="icon-btn" title="显示或隐藏网格" aria-label="网格" aria-pressed="true"><svg class="ico grid" aria-hidden="true"><use href="#i-grid"/></svg></button>
+                    <button id="expand" class="icon-btn" title="放大图像" aria-label="放大图像" aria-pressed="false"><svg class="ico expand" aria-hidden="true"><use href="#i-expand"/></svg> <svg class="ico contract" aria-hidden="true"><use href="#i-contract"/></svg></button>
+                </div>
+            </div>
+            <div class="graph-frame">
+                <div id="graphContainer"></div>
+                <div id="surface">
+                    <canvas id="surfaceCanvas" tabindex="0" aria-label="三维函数曲面。拖动或按方向键旋转，加减键缩放，Home 键复位。"></canvas>
+                    <div id="surfaceFormula" class="legend"></div>
+                    <div class="plot-tools">
+                        <button id="zoomIn3" aria-label="放大" title="放大"><svg class="ico plus" aria-hidden="true"><use href="#i-plus"/></svg></button>
+                        <button id="zoomOut3" aria-label="缩小" title="缩小"><svg class="ico minus" aria-hidden="true"><use href="#i-minus"/></svg></button>
+                        <span class="divider"></span>
+                        <button id="rotate3" aria-pressed="false" aria-label="自动旋转" title="自动旋转"><svg class="ico play" aria-hidden="true"><use href="#i-play"/></svg> <svg class="ico pause" aria-hidden="true"><use href="#i-pause"/></svg></button>
+                        <button id="reset3" aria-label="复位" title="复位"><svg class="ico reset" aria-hidden="true"><use href="#i-reset"/></svg></button>
+                    </div>
+                </div>
+            </div>
+            <div id="probe" hidden><label>横坐标 <input id="probeX" type="number" step="any" placeholder="输入 x"></label><output id="probeY"></output></div>
+            <div class="graph-bottom">
+                <p class="graph-note"><svg class="ico mouse" aria-hidden="true"><use href="#i-mouse"/></svg><span id="graphNote"></span></p>
+                <button id="switchDemo"><svg class="ico refresh" aria-hidden="true"><use href="#i-refresh"/></svg> 换个示例</button>
+            </div>
+        </aside>
+    </main>
+    <dialog id="guideDialog" class="popover" aria-labelledby="guideTitle">
+        <div class="panel-head"><h2 id="guideTitle"><span class="tile"><svg class="ico guide" aria-hidden="true"><use href="#i-guide"/></svg></span>使用指南</h2><button data-close aria-label="关闭"><svg class="ico close" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+        <h3>输入与计算</h3><p>直接输入公式，或用输入框旁的键盘和菜单插入符号。按 <kbd>Enter</kbd> 开始计算，也可以从例题库选择题目。</p>
+        <h3>切换解法</h3><p>系统会根据题型提供可选解法。更改解法后会重新计算，并更新下方的推导过程。</p>
+        <h3>绘制图像</h3><p>输入 <i>y = x² − 1</i> 绘制平面曲线，或输入 <i>z = x² − y²</i> 绘制三维曲面。曲面在 <i>x, y ∈ [−π, π]</i> 内采样。拖动可平移或旋转，滚轮或双指可缩放。</p>
+        <h3>历史记录</h3><p>计算记录仅保留在当前页面中，刷新或关闭后会清除。</p>
+    </dialog>
+    <dialog id="historyDialog" class="popover" aria-labelledby="historyTitle">
+        <div class="panel-head"><h2 id="historyTitle"><span class="tile"><svg class="ico history" aria-hidden="true"><use href="#i-history"/></svg></span>历史记录</h2><button data-close aria-label="关闭"><svg class="ico close" aria-hidden="true"><use href="#i-close"/></svg></button></div>
+        <div id="records"></div>
+        <div class="history-tail"><span>仅保留本页最近 30 次计算</span><button id="eraseHistory"><svg class="ico trash" aria-hidden="true"><use href="#i-trash"/></svg> 清空记录</button></div>
+    </dialog>
 
     <script type="module">
-        import { MathfieldElement } from 'https://unpkg.com/mathlive@0.111.4?module';
+        import { MathfieldElement, convertLatexToMarkup } from 'https://unpkg.com/mathlive@0.111.4?module';
         import { ComputeEngine } from 'https://unpkg.com/@cortex-js/compute-engine?module';
+        import { SurfacePlot } from './surface.js';
+        import { parseSurface } from './surface-expression.js';
         import * as MC from './mathcore.js';
         import { routeCalculation } from './router.js';
         import { InteractiveGrapher } from './grapher.js';
+
+        if (!window.katex) {
+            // 主资源失败时先尝试与编辑器同源的镜像，再退回只读公式组件。
+            await new Promise(done=>{
+                const script=document.createElement('script');
+                script.src='https://unpkg.com/katex@0.16.11/dist/katex.min.js';
+                script.onload=script.onerror=done;
+                document.head.appendChild(script);
+            });
+        }
 
         const $ = (id) => document.getElementById(id);
         const mathInput = $('myMathInput');
@@ -501,10 +278,17 @@
             ).join('\\\\');
             return '\\begin{' + env + '}' + body + '\\end{' + env + '}';
         };
-        const insertItem = (label, latex) => ({
-            label, formulaPreview: latex, visible: () => !mathInput.readOnly,
-            onMenuSelect: () => mathInput.insert(latex, { selectionMode: 'item' })
-        });
+        function previewLatex(latex) {
+            return latex.replace(/^\$|\$/g, '').replace(/#(?:0|\?)/g, '\\square ');
+        }
+        function insertItem(name, latex) {
+            const preview = convertLatexToMarkup(previewLatex(latex));
+            return {
+                label:'<span class="ML__insert-template">'+preview+'</span><span class="ML__insert-label">'+name+'</span>',
+                formulaPreview:latex, visible:()=>!mathInput.readOnly,
+                onMenuSelect:()=>mathInput.insert(latex,{selectionMode:'item'})
+            };
+        }
         const sizeDialog = $('matrixSizeDialog');
         const sizeForm = sizeDialog.querySelector('form');
         const rowsInput = sizeForm.elements.namedItem('rows');
@@ -543,11 +327,26 @@
         // MathLive 在公式输入框的 Shadow DOM 内渲染原生菜单。
         const menuStyle = document.createElement('style');
         menuStyle.textContent = [
-            'menu.calculator-insert-submenu { max-height: min(65vh, 28rem); overflow-y: auto; }',
+            '.ML__toggles.ML__toggles--vertical { flex-direction: row; align-self: center; }',
+            'menu.ui-menu-container {',
+            '  --ui-font-size: 14px; --ui-font-family: var(--sans); --ui-menu-bg: var(--panel);',
+            '  --ui-menu-text: var(--ink); --ui-menu-text-hover: var(--strong); --ui-text-secondary: var(--muted);',
+            '  --ui-menu-bg-hover: var(--soft); --ui-menu-bg-active: #515bee; --ui-menu-text-active: white;',
+            '  --ui-menu-bg-active-muted: var(--soft); --ui-menu-text-active-muted: var(--strong);',
+            '  --ui-menu-divider: 1px solid var(--line); --ui-menu-shadow: 0 8px 35px #14265126;',
+            '  border-radius: 13px; padding: 6px; box-shadow: var(--ui-menu-shadow), 0 0 0 1px var(--edge);',
+            '}',
+            'menu.ui-menu-container:not(.insert-matrix-submenu) > [part="menu-item"] { border-radius: 7px; min-height: 34px; }',
+            'menu.calculator-insert-submenu { max-height: min(65vh, 28rem); overflow-y: auto; scrollbar-width: thin; }',
+            'menu.calculator-insert-submenu .ML__insert-template { min-width: 70px; color: var(--strong); }',
+            'menu.calculator-insert-submenu .ML__insert-label { font-size: 14px; color: var(--ink); opacity: 1; }',
+            'menu.calculator-insert-submenu .ML__insert-template:has(.ML__array) { font-size: 12px; }',
+            'menu.calculator-insert-submenu [aria-disabled=true]:has(.heading) { opacity: 1; }',
+            'menu.calculator-insert-submenu .heading { font-size: 13px; color: var(--muted); opacity: 1; }',
             'menu.insert-matrix-submenu > [part="menu-item"] { flex: 0 0 var(--_menu-item-size); }',
             'menu.insert-matrix-submenu > [part="menu-item"]:has(.calculator-custom-size) {',
             '  flex-basis: 100%; width: 100%; height: auto; margin-top: 6px; padding: 5px 0;',
-            '  border-top: 1px solid var(--ui-menu-divider); font-size: var(--ui-font-size);',
+            '  border-top: var(--ui-menu-divider); font-size: var(--ui-font-size);',
             '}',
             '@media (max-width: 560px) {',
             '  menu.calculator-insert-submenu { max-height: min(55dvh, 24rem); overscroll-behavior: contain; }',
@@ -561,10 +360,10 @@
                 const cells = item.submenu.map(cell => {
                     const { row, col } = cell.data;
                     const order = Math.max(row, col);
-                    const insert = insertItem(order + ' × ' + order, matrixTemplate(order, order, 'vmatrix', '#?'));
+                    const template = matrixTemplate(order, order, 'vmatrix', '#?');
                     return {
                         ...cell, id: 'insert-determinant-' + row + 'x' + col,
-                        tooltip: () => order + ' 阶行列式', onMenuSelect: insert.onMenuSelect,
+                        tooltip: () => order + ' 阶行列式', onMenuSelect: () => mathInput.insert(template, { selectionMode: 'item' }),
                         onCreate(decl, parent) {
                             const state = cell.onCreate(decl, parent);
                             const { set } = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(state), 'active');
@@ -643,11 +442,18 @@
                         preview.className = 'mobile-formula-preview';
                         preview.setAttribute('aria-hidden', 'true');
                         if (latex.includes('pmatrix')) preview.dataset.wide = '';
-                        preview.innerHTML = katexHTML(latex.replace(/^\$|\$$/g, '').replaceAll('#0', '\\square').replaceAll('#?', '\\square'));
+                        preview.innerHTML = katexHTML(previewLatex(latex));
                         button.classList.add('mobile-formula-row');
                         button.append(preview);
                     }
                 } else button.innerHTML = label;
+                if (!current) {
+                    const symbol = {'insert-matrix':'matrix','insert-determinant':'det',insert:'fx'}[item.id];
+                    if (symbol) {
+                        button.classList.add('template-link');
+                        button.insertAdjacentHTML('afterbegin','<span class="tile"><svg class="ico" aria-hidden="true"><use href="#i-'+symbol+'"/></svg></span>');
+                    }
+                }
                 if (item.submenu) button.setAttribute('aria-haspopup', 'true');
                 button.disabled = item.enabled === false || (typeof item.enabled === 'function' && !item.enabled());
                 button.addEventListener('click', () => {
@@ -720,6 +526,128 @@
         const grapher = new InteractiveGrapher('graphContainer');
 
         let lastResultLatex = '';
+        const layout = document.querySelector('.layout');
+        const stage = document.querySelector('.stage');
+        const surface = new SurfacePlot($('surfaceCanvas'));
+        const btnLabel = calcBtn.querySelector('span');
+        const copyLabel = copyBtn.querySelector('span');
+        const stepSection = document.querySelector('.derivation');
+        const demos = {
+            '3d': [
+                { latex:'z=\\sin(x)\\cos(y)', fn:(x,y)=>Math.sin(x)*Math.cos(y) },
+                { latex:'z=x^2-y^2', fn:(x,y)=>x*x-y*y },
+                { latex:'z=e^{-\\frac{x^2+y^2}{2}}', fn:(x,y)=>Math.exp(-(x*x+y*y)/2) },
+                { latex:'z=\\cos\\left(2\\sqrt{x^2+y^2}\\right)', fn:(x,y)=>Math.cos(2*Math.hypot(x,y)) }
+            ],
+            '2d': [
+                {latex:'y=2\\sin(x)',fn:x=>2*Math.sin(x)},
+                {latex:'y=x^2-4',fn:x=>x*x-4},
+                {latex:'y=\\cos(x)+\\cos(2x)',fn:x=>Math.cos(x)+Math.cos(2*x)}
+            ]
+        };
+        const demoIndex={'3d':0,'2d':0};
+        let demoMode='3d';
+        function graphCaption() {
+            const touch=window.matchMedia('(pointer:coarse)').matches;
+            $('graphNote').textContent=(stage.dataset.view==='3d'?'拖动旋转':'拖动平移')+' · '+(touch?'双指缩放':'滚轮缩放');
+        }
+        function drawGraph(view, data, demo=false) {
+            stage.hidden=false;
+            stage.dataset.view=view;
+            stage.dataset.demo=demo;
+            $('probe').hidden=true;
+            graphCaption();
+            if (view==='3d') {
+                $('surfaceFormula').innerHTML=(demo?'<span>示例</span>':'')+katexHTML(data.latex);
+                surface.setData(data.fn);
+                if (!demo) grapher.setData(null);
+            } else {
+                surface.setData(null);
+                grapher.resize();
+                grapher.setData(data);
+                if (!demo) updateProbe();
+            }
+        }
+        function drawDemo() {
+            const demo=demos[demoMode][demoIndex[demoMode]];
+            stage.querySelectorAll('[data-view]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===demoMode));
+            drawGraph(demoMode, demoMode==='3d'?demo:{
+                layers:[{id:'demo',name:'示例',label:demo.latex,...demo}],points:[]
+            },true);
+        }
+        stage.querySelectorAll('button[data-view]').forEach(btn=>btn.onclick=()=>{
+            demoMode=btn.dataset.view;
+            drawDemo();
+        });
+        $('switchDemo').onclick=()=>{
+            demoIndex[demoMode]=(demoIndex[demoMode]+1)%demos[demoMode].length;
+            drawDemo();
+        };
+        function applyTheme(theme) {
+            document.documentElement.dataset.theme=theme;
+            const label=theme==='dark'?'切换到浅色模式':'切换到深色模式';
+            $('theme').title=label;
+            $('theme').setAttribute('aria-label',label);
+            grapher.setTheme(theme);
+            surface.update();
+        }
+        $('theme').onclick=()=>{
+            const theme=document.documentElement.dataset.theme==='dark'?'light':'dark';
+            applyTheme(theme);
+            try { localStorage.setItem('studio-theme',theme); } catch {}
+        };
+        applyTheme(document.documentElement.dataset.theme || 'light');
+        const records=[];
+        const exampleSection=document.querySelector('.examples');
+        function loadFormula(latex,mode) {
+            exampleSection.open=false;
+            mathInput.value=latex;
+            updateAST();
+            method.value=mode??'auto';
+            if (!method.value) method.value='auto';
+            runCalculation();
+            if (!mobileLayout.matches) mathInput.focus({preventScroll:true});
+        }
+        function renderHistory() {
+            const list=$('records');
+            list.replaceChildren();
+            $('eraseHistory').disabled=!records.length;
+            if (!records.length) list.innerHTML='<p>还没有计算记录</p>';
+            for (const record of records) {
+                const btn=document.createElement('button');
+                btn.innerHTML='<span>'+escapeHtml(record.type)+' · '+escapeHtml(record.label)+'</span>'+katexHTML(record.latex);
+                btn.onclick=()=>{
+                    $('historyDialog').close();
+                    loadFormula(record.latex,record.mode);
+                };
+                list.append(btn);
+            }
+        }
+        $('eraseHistory').onclick=()=>{records.length=0;renderHistory();};
+        for (const btn of document.querySelectorAll('[data-dialog]')) {
+            btn.onclick=()=>{
+                dismissMobileKeyboard();
+                if (btn.dataset.dialog==='historyDialog') renderHistory();
+                $(btn.dataset.dialog).showModal();
+            };
+        }
+        for (const dialog of document.querySelectorAll('dialog')) {
+            dialog.querySelector('[data-close]')?.addEventListener('click',()=>dialog.close());
+            dialog.addEventListener('click',e=>{
+                if (e.target!==dialog) return;
+                const r=dialog.getBoundingClientRect();
+                if (e.clientX<r.left || e.clientX>r.right || e.clientY<r.top || e.clientY>r.bottom) dialog.close();
+            });
+        }
+        $('undo').onclick=()=>{mathInput.focus();mathInput.executeCommand('undo');};
+        $('redo').onclick=()=>{mathInput.focus();mathInput.executeCommand('redo');};
+        function showSteps(show) {
+            stepsContainer.hidden=!show;
+            $('toggleSteps').setAttribute('aria-expanded',show);
+            $('toggleSteps').querySelector('span').textContent=show?'收起':'展开';
+        }
+        $('toggleSteps').onclick=()=>showSteps(stepsContainer.hidden);
+
 
         const EXAMPLES = [
             { label: '二次方程', latex: 'x^2-4x+3=0' },
@@ -733,6 +661,7 @@
             { label: '极限', latex: '\\lim_{x\\to0}\\frac{\\sin x}{x}' },
             { label: '三次方程', latex: 'x^3-6x^2+11x-6=0' },
             { label: '不等式', latex: '\\frac{x-1}{x-3}\\le0' },
+            { label: '三维曲面', latex: 'z=\\sin(x)\\cos(y)' },
             { label: '圆', latex: 'x^2+y^2=4' },
             { label: '微分方程', latex: "y'+2y=x" },
             { label: '二阶方程', latex: "y''+y=0" },
@@ -805,8 +734,10 @@
 
         // ---------- 示例 ----------
         const chips = $('chips');
-        const topics = ['全部', '代数', '微积分', '矩阵', '微分方程'];
+        $('exampleCount').textContent=EXAMPLES.length;
+        const topics = ['全部', '代数', '微积分', '矩阵', '函数图像', '微分方程'];
         const topicFor = label => {
+            if (/交点|圆|曲面/.test(label)) return '函数图像';
             if (/矩阵|行列式/.test(label)) return '矩阵';
             if (/微分方程|二阶方程/.test(label)) return '微分方程';
             return /积分|求导|极限|级数|面积|求和/.test(label) ? '微积分' : '代数';
@@ -823,25 +754,41 @@
             };
             $('topics').append(tab);
         }
+        function chipMarkup(ex) {
+            return '<span>'+escapeHtml(ex.label)+'</span><div>'+katexHTML(ex.latex)+'</div>';
+        }
         EXAMPLES.forEach(ex => {
             const b = document.createElement('button');
-            b.type = 'button';
-            b.className = 'chip';
-            b.title = ex.latex;
-            b.innerHTML = `${escapeHtml(ex.label)}　${katexHTML(ex.latex)}`;
-            b.addEventListener('click', () => {
-                mathInput.value = ex.latex;
-                updateAST();
-                $('method').value = ex.method ?? 'auto';
-                runCalculation();
-                if (!mobileLayout.matches) mathInput.focus();
+            b.type='button';
+            b.className='chip';
+            b.title=ex.latex;
+            b.innerHTML=chipMarkup(ex);
+            b.onclick=()=>loadFormula(ex.latex,ex.method);
+            chips.append(b);
+        });
+        window.addEventListener('load',()=>{
+            [...chips.children].forEach((b,i)=>{b.innerHTML=chipMarkup(EXAMPLES[i]);});
+        });
+
+        // 短一点的长式子缩到栏宽，更长的保留可读字号并在公式内滚动。
+        function fitFormulas() {
+            const boxes = layout.querySelectorAll('#resultOutput .katex-display, .step-math .katex-display');
+            for (const box of boxes) box.style.fontSize='';
+            const widths = Array.from(boxes,box=>{
+                const panel=box.closest('#resultOutput,.step-math');
+                const style=getComputedStyle(panel);
+                const space=panel.clientWidth-parseFloat(style.paddingInlineStart)-parseFloat(style.paddingInlineEnd);
+                const width=box.firstElementChild?.getBoundingClientRect().width;
+                return space>0 && width>space ? Math.max(.82,(space-1)/width) : 1;
             });
-            chips.appendChild(b);
+            boxes.forEach((box,i)=>{ if (widths[i]<1) box.style.fontSize=widths[i]+'em'; });
+        }
+        const fitObserver = new ResizeObserver(entries=>{
+            if (entries.some(e=>e.contentRect.width>0)) fitFormulas();
         });
-        // KaTeX 是 defer 加载的，模块执行时通常已就绪；兜底再渲染一次
-        window.addEventListener('load', () => {
-            [...chips.children].forEach((b, i) => { b.innerHTML = `${escapeHtml(EXAMPLES[i].label)}　${katexHTML(EXAMPLES[i].latex)}`; });
-        });
+        fitObserver.observe(resultOutput);
+        fitObserver.observe(stepsContainer);
+        document.fonts.addEventListener('loadingdone',fitFormulas);
 
         // ---------- 渲染结果 ----------
         function clearOutput() {
@@ -849,12 +796,14 @@
             timingEl.textContent = '';
             typeBadge.hidden = copyBtn.hidden = true;
             lastResultLatex = '';
-            grapher.setData(null);
-            $('probe').hidden = true;
-            document.querySelector('.stage').hidden = mobileLayout.matches;
+            resultOutput.replaceChildren();
+            stepSection.hidden=true;
+            layout.dataset.mode='idle';
+            if (stage.dataset.demo!=='true' || stage.hidden || (demoMode==='3d' && !surface.fn)) drawDemo();
         }
         function showProblem(msg) {
             clearOutput();
+            layout.dataset.mode='error';
             resultOutput.innerHTML = `<span class="problem">${escapeHtml(msg)}</span>`;
             typeBadge.hidden = true;
             copyBtn.hidden = true;
@@ -864,19 +813,22 @@
         function renderOutput(output, ms) {
             lastResultLatex = output.resultLatex || '';
             if (lastResultLatex) {
+                layout.dataset.mode='solved';
                 const hl = document.createElement('span');
-                const multi = /matrix|\\begin\{(aligned|cases|array)\}/.test(lastResultLatex);
-                hl.className = multi ? 'hl block' : 'hl';
-                setMath(hl, lastResultLatex, multi);
+                hl.className = 'hl';
+                setMath(hl, lastResultLatex, true);
                 resultOutput.replaceChildren(hl);
+                resultOutput.scrollLeft=0;
                 copyBtn.hidden = false;
             } else {
-                showProblem('没有得到结果。请检查公式是否完整。');
+                return showProblem('没有得到结果。请检查公式是否完整。');
             }
             timingEl.textContent = `${ms < 1 ? '<1' : Math.round(ms)} ms`;
             typeBadge.textContent = output.type || '';
             typeBadge.hidden = !output.type;
 
+            stepSection.hidden=false;
+            showSteps(true);
             stepsContainer.innerHTML = '';
             const steps = output.steps || [];
             if (steps.length === 0) {
@@ -895,10 +847,15 @@
                 stepsContainer.appendChild(li);
             });
 
+            requestAnimationFrame(fitFormulas);
             $('probeX').value = '';
-            document.querySelector('.stage').hidden = !(output.plotData?.layers?.length || output.plotData?.points?.length);
-            grapher.setData(output.plotData || null);
-            updateProbe();
+            if (output.surface) drawGraph('3d',output.surface);
+            else if (output.plotData?.layers?.length || output.plotData?.points?.length) drawGraph('2d',output.plotData);
+            else {
+                stage.hidden=true;
+                surface.setData(null);
+                grapher.setData(null);
+            }
         }
 
         // 取当前公式的 MathJSON：依次尝试 expression.json、getValue('math-json')、用 CE 解析 LaTeX
@@ -942,7 +899,7 @@
 
         const method = $('method');
         function listMethods(ast) {
-            const options = { auto: '自动选择' };
+            const options = { auto: '自动选择解法' };
             if (!Array.isArray(ast)) return options;
             const [op, left, right] = ast;
             if (left?.[0] === 'Matrix' && (op === 'Inverse' || (op === 'Power' && right === -1))) {
@@ -993,7 +950,7 @@
         function refreshMethods(ast) {
             const selected = method.value;
             let options;
-            try { options = listMethods(ast); } catch { options = { auto: '自动选择' }; }
+            try { options = listMethods(ast); } catch { options = { auto: '自动选择解法' }; }
             method.replaceChildren(...Object.entries(options).map(([key, label]) => new Option(label, key)));
             method.value = Object.hasOwn(options, selected) ? selected : 'auto';
             method.disabled = method.length === 1;
@@ -1017,15 +974,27 @@
         });
         $('grid').onclick = () => {
             grapher.hideGrid = !grapher.hideGrid;
+            surface.grid=!grapher.hideGrid;
+            surface.update();
             $('grid').setAttribute('aria-pressed', !grapher.hideGrid);
             grapher.requestRender();
         };
         function expandGraph() {
             const open = document.querySelector('.stage').classList.toggle('expanded');
-            $('expand').textContent = open ? '收起图像' : '放大图像';
+            $('expand').title = open ? '收起图像' : '放大图像';
+            $('expand').setAttribute('aria-label',$('expand').title);
+            document.querySelector('.workbook').inert=open;
+            document.querySelector('.masthead').inert=open;
             $('expand').setAttribute('aria-pressed', open);
             document.body.classList.toggle('graph-open', open);
-            requestAnimationFrame(() => grapher.resize());
+            requestAnimationFrame(() => {
+                grapher.resize();
+                if (stage.dataset.view==='2d') {
+                    grapher.autoFit(false);
+                    grapher.detectIntersections();
+                }
+                surface.update();
+            });
         }
         $('expand').onclick = expandGraph;
         document.addEventListener('keydown', e => {
@@ -1036,23 +1005,30 @@
             ['sin', '\\sin(#0)'], ['d/dx', '\\frac{d}{dx}(#0)'], ['∫', '\\int #0\\,dx'], ['lim', '\\lim_{x\\to #?}#0']
         ]) {
             const button = document.createElement('button');
-            button.textContent = name;
+            const labels={'x²':'平方','√':'平方根','a/b':'分数','π':'圆周率','sin':'正弦','d/dx':'求导','∫':'不定积分','lim':'极限'};
+            const formulas={'x²':'x^2','√':'\\sqrt{x}','a/b':'\\frac{a}{b}','π':'\\pi','sin':'\\sin','d/dx':'\\frac{d}{dx}','∫':'\\int','lim':'\\lim'};
+            button.title=labels[name];
+            button.setAttribute('aria-label',labels[name]);
+            button.innerHTML=katexHTML(formulas[name]);
             button.onpointerdown = e => e.preventDefault();
             button.onclick = () => { mathInput.focus(); mathInput.insert(template); };
             $('quick').append(button);
         }
         let revision = 0;
+        let submitted = null;
         function edited() {
+            // MathLive 回车确认输入时还会补发一次 input，只有公式变化才撤销本次计算。
+            if (submitted !== null && mathInput.getValue('latex') === submitted) return;
+            submitted = null;
             revision++;
             calcBtn.disabled = false;
-            calcBtn.textContent = '开始计算';
+            btnLabel.textContent = '开始计算';
             updateAST();
             clearOutput();
-            resultOutput.textContent = '等待计算';
         }
         $('clearFormula').onclick = () => { mathInput.value = ''; edited(); mathInput.focus(); };
         method.onchange = runCalculation;
-        function runCalculation(initial = false) {
+        function runCalculation() {
             dismissMobileKeyboard();
             if (!ce) { showProblem('计算引擎还没有加载完成，请稍候再试。'); return; }
             const latex = (mathInput.getValue ? mathInput.getValue('latex') : mathInput.value) || '';
@@ -1068,16 +1044,25 @@
                 return;
             }
             refreshMethods(currentAST);
+            submitted = latex;
             const job = ++revision;
             calcBtn.disabled = true;
-            calcBtn.textContent = '计算中…';
+            btnLabel.textContent = '计算中…';
             // 让按钮状态先绘制出来，再执行同步计算
             setTimeout(() => {
                 const t0 = performance.now();
                 try {
                     if (job !== revision) return;
-                    const output = routeCalculation(currentAST, ce, method.value);
+                    const curve = parseSurface(currentAST,ce);
+                    const output = curve ? { surface:curve, type:'三维曲面', resultLatex:curve.latex, steps:curve.steps }
+                        : routeCalculation(currentAST, ce, method.value);
                     renderOutput(output, performance.now() - t0);
+                    if (lastResultLatex) {
+                        const previous=records.findIndex(r=>r.latex===latex && r.mode===method.value);
+                        if (previous>=0) records.splice(previous,1);
+                        records.unshift({latex,mode:method.value,label:method.selectedOptions[0].text,type:output.type || '计算'});
+                        records.length=Math.min(30,records.length);
+                    }
                 } catch (err) {
                     console.error(err);
                     showProblem(`计算失败：${err.message || '未知错误'}。试试换一种写法。`);
@@ -1085,9 +1070,9 @@
                 } finally {
                     if (job === revision) {
                         calcBtn.disabled = false;
-                        calcBtn.textContent = '开始计算';
+                        btnLabel.textContent = '开始计算';
                     }
-                    if (initial !== true && job === revision) revealMobileResult();
+                    if (job === revision) revealMobileResult();
                 }
             }, 20);
         }
@@ -1105,6 +1090,9 @@
         function updateAST() {
             try {
                 const latex = (mathInput.getValue ? mathInput.getValue('latex') : mathInput.value) || '';
+                document.querySelector('.formula-field').dataset.empty=String(!latex.trim());
+                $('clearFormula').disabled=!latex.trim();
+                document.querySelector('.debug').hidden=!latex.trim();
                 if (!latex.trim()) { refreshMethods(null); ASTOutput.textContent = '（输入公式后，这里会显示它的语法树）'; return; }
                 const ast = getCurrentAST(latex);
                 refreshMethods(ast);
@@ -1119,6 +1107,13 @@
             statusEl.textContent = '引擎就绪';
 
             mathInput.addEventListener('input', edited);
+            function syncUndo() {
+                $('undo').disabled=!mathInput.canUndo();
+                $('redo').disabled=!mathInput.canRedo();
+            }
+            mathInput.addEventListener('undo-state-change',syncUndo);
+            mathInput.addEventListener('input',()=>queueMicrotask(syncUndo));
+            syncUndo();
             mathInput.addEventListener('keydown', (e) => {
                 if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); runCalculation(); }
             });
@@ -1130,11 +1125,11 @@
             copyBtn.addEventListener('click', async () => {
                 try {
                     await navigator.clipboard.writeText(lastResultLatex);
-                    copyBtn.textContent = '已复制';
+                    copyLabel.textContent = '已复制';
                 } catch (e) {
-                    copyBtn.textContent = '复制失败';
+                    copyLabel.textContent = '复制失败';
                 }
-                setTimeout(() => { copyBtn.textContent = '复制 LaTeX'; }, 1400);
+                setTimeout(() => { copyLabel.textContent = '复制 LaTeX'; }, 1400);
             });
         } catch (error) {
             statusEl.dataset.state = 'error';
